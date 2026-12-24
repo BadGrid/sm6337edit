@@ -924,6 +924,21 @@ static void TestFormatButtons(HWND hWnd)
     }
 }
 
+/* Вставка даты: дд.мм.гггг текущим форматом набора. */
+static void TestDate(HWND hWnd)
+{
+    char buf[64]; SYSTEMTIME st; char want[32];
+    SendMessageA(g_hEdit, EM_SETMODIFY, FALSE, 0);
+    SendMessageA(hWnd, WM_COMMAND, IDM_FILE_NEW, 0); Pump();
+    SendMessageA(hWnd, WM_COMMAND, IDM_EDIT_DATE, 0); Pump();
+    GetWindowTextA(g_hEdit, buf, sizeof(buf));
+    GetLocalTime(&st);
+    sprintf(want, "%02d.%02d.%04d", st.wDay, st.wMonth, st.wYear);
+    Check(strcmp(buf, want) == 0 && SendMessageA(g_hEdit, EM_CANUNDO, 0, 0), "вставка даты дд.мм.гггг, отменяется");
+    if (strcmp(buf, want)) DumpFail(buf);
+    SendMessageA(g_hEdit, EM_SETMODIFY, FALSE, 0);
+}
+
 static void TestReplace(HWND hWnd)
 {
     char text[256]; CHARRANGE r; CHARFORMAT2A cf;
@@ -1027,6 +1042,7 @@ int main(void)
     TestShortcuts(hWnd);
     TestViewToggles(hWnd);
     TestFormatButtons(hWnd);
+    TestDate(hWnd);
 
     printf("провалов: %d из %d\n", g_failed, g_total);
     UnloadPitchFonts();

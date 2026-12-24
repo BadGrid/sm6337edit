@@ -605,6 +605,7 @@ static ACCEL g_accels[] = {
     { FCONTROL | FVIRTKEY, 'B', IDM_FORMAT_BOLD },      /* RichEdit сам этих клавиш не знает */
     { FCONTROL | FVIRTKEY, 'U', IDM_FORMAT_UNDERLINE },
     { FCONTROL | FVIRTKEY, 'A', IDM_EDIT_SELECTALL },
+    { FCONTROL | FVIRTKEY, 'D', IDM_EDIT_DATE },
     { FCONTROL | FSHIFT | FVIRTKEY, 'V', IDM_EDIT_PASTEPLAIN },
     { FCONTROL | FVIRTKEY, 'Y', IDM_EDIT_REDO },
     { FCONTROL | FVIRTKEY, 'L', IDM_PARA_LEFT },
@@ -644,6 +645,7 @@ static HMENU BuildMenu(void)
     AppendMenuA(hEdit, MF_STRING, IDM_EDIT_COPY, "&Копировать\tCtrl+C");
     AppendMenuA(hEdit, MF_STRING, IDM_EDIT_PASTE, "&Вставить\tCtrl+V");
     AppendMenuA(hEdit, MF_STRING, IDM_EDIT_PASTEPLAIN, "Вставить &без форматирования\tCtrl+Shift+V");
+    AppendMenuA(hEdit, MF_STRING, IDM_EDIT_DATE, "Вставить &дату\tCtrl+D");
     AppendMenuA(hEdit, MF_SEPARATOR, 0, NULL);
     AppendMenuA(hEdit, MF_STRING, IDM_EDIT_SELECTALL, "Выделить &всё\tCtrl+A");
     AppendMenuA(hEdit, MF_SEPARATOR, 0, NULL);
@@ -2367,6 +2369,12 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
             /* только текст: он получает текущий формат набора, а не чужие пропорциональные шрифты */
             SendMessageA(g_hEdit, EM_PASTESPECIAL, CF_TEXT, 0);
             return 0;
+        case IDM_EDIT_DATE: { /* сегодняшняя дата как в документах: 05.11.2026 */
+            char date[32];
+            if (GetDateFormatA(LOCALE_USER_DEFAULT, 0, NULL, "dd.MM.yyyy", date, sizeof(date)))
+                SendMessageA(g_hEdit, EM_REPLACESEL, TRUE, (LPARAM)date);
+            return 0;
+        }
         case IDM_EDIT_FIND:
             ShowFindDialog(hWnd, FALSE);
             return 0;
