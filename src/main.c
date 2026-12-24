@@ -796,13 +796,25 @@ static void PbAttrs(PrintBuf *b, PrAttr *cur, const PrAttr *w)
 /* Выравнивание, отступы и табуляция печатаются пробелами: ESC l («левое поле») действует на весь
    лист и не умеет ни центрировать, ни прижимать вправо, а пробелы одинаково видны и на бумаге, и в
    предпросмотре. Пробелы — всегда обычным шагом и без подчёркивания (иначе отступ был бы подчёркнут). */
-static void PrPad(PrCtx *c, double target)
+static void PrPadAs(PrCtx *c, double target, const PrAttr *style)
 {
-    static const PrAttr off = {0, 0, 0, 0, 0, 0, 0};
+    PrAttr a = {0, 0, 0, 0, 0, 0, 0};
     int cnt = (int)(target - c->colF + 0.5);
     if (cnt <= 0) return;
-    PbAttrs(&c->b, &c->cur, &off);
+    if (style) { a.under = style->under; a.dstrike = style->dstrike; } /* черта подчёркнутого таба */
+    PbAttrs(&c->b, &c->cur, &a);
     while (cnt-- > 0) { PbPut(&c->b, ' '); c->colF += 1.0; }
+}
+
+static void PrPad(PrCtx *c, double target)
+{
+    PrPadAs(c, target, NULL);
+}
+
+/* Пробел, который ничего не печатает: подчёркнутые и зачёркнутые — это видимая черта (место для подписи). */
+static BOOL IsBlankSpace(const PCell *c)
+{
+    return !c->tab && !c->brk && c->ch == ' ' && !c->a.under && !c->a.dstrike;
 }
 
 static void PrEmit(PrCtx *c, const PCell *cell)
@@ -849,7 +861,7 @@ static void LayoutParagraph(PrCtx *c, const ParaFmt *pf, PCell *cl, int m, BOOL 
     for (;;) {
         double indent = firstLine ? pf->first : pf->rest, x;
         int k, b, e, lastBreak = -1; BOOL forced = FALSE, hasTab = FALSE, lastLine;
-        if (!firstLine) while (a < m && !cl[a].tab && !cl[a].brk && cl[a].ch == ' ') a++; /* пробелы на стыке строк пропускаем */
+        if (!firstLine) while (a < m && IsBlankSpace(&cl[a])) a++; /* пробелы на стыке строк пропускаем */
         x = indent; b = m;
         for (k = a; k < m; k++) {
             if (cl[k].brk) { b = k + 1; forced = TRUE; break; }
@@ -860,7 +872,7 @@ static void LayoutParagraph(PrCtx *c, const ParaFmt *pf, PCell *cl, int m, BOOL 
         }
         lastLine = forced || b >= m;
         e = forced ? b - 1 : b;                                /* без знака мягкого переноса */
-        while (e > a && !cl[e - 1].tab && cl[e - 1].ch == ' ') e--; /* хвостовые пробелы не в счёт */
+        while (e > a && IsBlankSpace(&cl[e - 1])) e--;       /* хвостовые пробелы не в счёт, черта — в счёт */
 
         if (*haveLine) { PbPut(&c->b, 0x0D); PbPut(&c->b, 0x0A); c->colF = c->startCol; c->lineCount++; }
         *haveLine = TRUE;
@@ -880,7 +892,7 @@ static void LayoutParagraph(PrCtx *c, const ParaFmt *pf, PCell *cl, int m, BOOL 
             }
             PrPad(c, c->startCol + start);
             for (k = a; k < e; k++) {
-                if (cl[k].tab) { PrPad(c, c->startCol + TabTarget(pf, c->colF - c->startCol, cl, k, m)); continue; }
+                if (cl[k].tab) { PrPadAs(c, c->startCol + TabTarget(pf, c->colF - c->startCol, cl, k, m), &cl[k].a); continue; }
                 PrEmit(c, &cl[k]);
                 if (extra > 0 && cl[k].ch == ' ') {
                     int add = base + (gi < rem ? 1 : 0);
@@ -1114,7 +1126,13 @@ static unsigned char *BuildPrintJob(const Sm6337Settings *settings, int *outLine
                 /* Управляющие коды из документа в принтер не пускаем: ESC, SI и прочие из вставленного
                    текста превратились бы в команды принтеру. Табуляция и мягкий перенос — отдельные знаки
                    (расстояние до стопа считается при раскладке); неразрывный пробел печатается пробелом. */
-                if (raw == '\t') { ce->tab = TRUE; m++; }
+                if (raw == '\t') {
+                    ce->tab = TRUE;
+                    if (cp >= runEnd) runEnd = FindRun(cp, paraEnd, &cf);
+                    ce->a.under = (cf.dwEffects & CFE_UNDERLINE) ? 1 : 0;
+                    ce->a.dstrike = (cf.dwEffects & CFE_STRIKEOUT) ? 1 : 0;
+                    m++;
+                }
                 else if (raw == 0x0B) { ce->brk = TRUE; m++; }
                 else if (raw >= 32 && raw != 127) {
                     BOOL el, co, ex; double cpi;

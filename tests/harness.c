@@ -816,6 +816,26 @@ static void TestRecent(HWND hWnd)
     Check(i == RECENT_MAX && !strcmp(buf, "two"), "пропавший файл убирается из списка, открытый документ остаётся");
 }
 
+/* Бланки: подчёркнутые пробелы в конце строки и подчёркнутый таб должны печататься чертой. */
+static void TestBlanks(HWND hWnd)
+{
+    Sm6337Settings s; char *j;
+    Settings(&s); s.cols = 40;
+    LoadRtf(hWnd, RTF_HEAD "Sign \\ul       \\ul0\\par}");
+    j = Job(&s);
+    /* первый пробел после \\ul — разделитель RTF, поэтому подчёркнутых шесть */
+    Check(strncmp(j, "Sign <-1>      <-0>", 19) == 0, "подчёркнутые пробелы в конце строки печатаются");
+    if (strncmp(j, "Sign <-1>      <-0>", 19)) DumpFail(j);
+    LoadRtf(hWnd, RTF_HEAD "Name \\ul\\tab\\tab\\ul0  end\\par}");
+    j = Job(&s);
+    Check(strncmp(j, "Name <-1>           <-0> end", 28) == 0, "подчёркнутый таб печатается чертой");
+    if (strncmp(j, "Name <-1>           <-0> end", 28)) DumpFail(j);
+    LoadRtf(hWnd, RTF_HEAD "\\qc title   \\par}");
+    j = Job(&s);
+    Check(strncmp(j, "                  title", 23) == 0 && !strstr(j, "title "), "обычные пробелы в конце по-прежнему не сдвигают центр");
+    if (strncmp(j, "                  title", 23)) DumpFail(j);
+}
+
 static void TestReplace(HWND hWnd)
 {
     char text[256]; CHARRANGE r; CHARFORMAT2A cf;
@@ -915,6 +935,7 @@ int main(void)
     TestCaretPos(hWnd);
     TestNewResetsTyping(hWnd);
     TestRecent(hWnd);
+    TestBlanks(hWnd);
 
     printf("провалов: %d из %d\n", g_failed, g_total);
     UnloadPitchFonts();
