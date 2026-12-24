@@ -816,6 +816,22 @@ static void TestRecent(HWND hWnd)
     Check(i == RECENT_MAX && !strcmp(buf, "two"), "пропавший файл убирается из списка, открытый документ остаётся");
 }
 
+/* Выключение Windows не должно молча терять несохранённое; имя файла запоминается полным. */
+static void TestShutdown(HWND hWnd)
+{
+    WriteBytes("rel.txt", "abc", 3);
+    SendMessageA(g_hEdit, EM_SETMODIFY, FALSE, 0);
+    OpenDocumentPath(hWnd, "rel.txt");
+    Check(g_curFile[1] == ':' && strstr(g_curFile, "\\rel.txt"), "относительное имя запоминается полным путём");
+    g_boxes = 0;
+    Check(SendMessageA(hWnd, WM_QUERYENDSESSION, 0, 0) && g_boxes == 0, "выключение без правок не задаёт вопросов");
+    SendMessageA(g_hEdit, EM_SETMODIFY, TRUE, 0);
+    g_boxes = 0;
+    SendMessageA(hWnd, WM_QUERYENDSESSION, 0, 0);
+    Check(g_boxes == 1, "выключение с несохранённым текстом спрашивает о сохранении");
+    SendMessageA(g_hEdit, EM_SETMODIFY, FALSE, 0);
+}
+
 /* Бланки: подчёркнутые пробелы в конце строки и подчёркнутый таб должны печататься чертой. */
 static void TestBlanks(HWND hWnd)
 {
@@ -1039,6 +1055,7 @@ int main(void)
     TestNewResetsTyping(hWnd);
     TestRecent(hWnd);
     TestBlanks(hWnd);
+    TestShutdown(hWnd);
     TestShortcuts(hWnd);
     TestViewToggles(hWnd);
     TestFormatButtons(hWnd);

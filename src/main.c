@@ -1828,8 +1828,14 @@ static DWORD CALLBACK StreamInFromMemory(DWORD_PTR dwCookie, LPBYTE pbBuff, LONG
     return 0;
 }
 
-static BOOL OpenDocumentPath(HWND hWnd, const char *path)
+static BOOL OpenDocumentPath(HWND hWnd, const char *name)
 {
+    /* Имя запоминаем полным: из командной строки может прийти относительное, а диалоги меняют
+       текущую папку — тогда Ctrl+S записал бы файл не туда. */
+    char path[MAX_PATH];
+    char *file;
+    DWORD n = GetFullPathNameA(name, MAX_PATH, path, &file);
+    if (n == 0 || n >= MAX_PATH) lstrcpynA(path, name, MAX_PATH);
     HANDLE hFile = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     char head[8];
     DWORD got = 0;
@@ -1857,6 +1863,9 @@ static BOOL OpenDocumentPath(HWND hWnd, const char *path)
     CloseHandle(hFile);
     if (decoded) HeapFree(GetProcessHeap(), 0, decoded);
     if (es.dwError) {
+        /* в окне остался обрывок: имя прежнего файла забываем, чтобы Ctrl+S не записал обрывок в него */
+        g_curFile[0] = 0;
+        SetDocTitle(hWnd);
         MessageBoxA(hWnd, "Не удалось прочитать файл.", "Ошибка", MB_OK | MB_ICONERROR);
         return FALSE;
     }
@@ -2292,6 +2301,15 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
         if (!AskSaveChanges(hWnd)) return 0;   /* Отмена — не закрываем */
         SaveWindowPlacement(hWnd);
         DestroyWindow(hWnd);
+        return 0;
+    case WM_QUERYENDSESSION:
+        /* выключают Windows: без этого несохранённый текст пропал бы молча */
+        if (Sm6337_PrintBusy() &&
+            MessageBoxA(hWnd, "Идёт печать: данные ещё уходят на принтер. Если выключить сейчас, печать оборвётся.\nВсё равно выключить?",
+                        "SM6337 Edit", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return FALSE;
+        return AskSaveChanges(hWnd);
+    case WM_ENDSESSION:
+        if (wParam) SaveWindowPlacement(hWnd);
         return 0;
     case WM_DROPFILES: {
         char path[MAX_PATH] = "";
