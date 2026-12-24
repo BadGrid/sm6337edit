@@ -409,6 +409,49 @@ static void TestSymbols(HWND hWnd)
     }
 }
 
+/* «Перенос по ширине листа»: переносы и центр на экране там же, где на печати, при любой ширине окна. */
+static void TestPageWidth(HWND hWnd)
+{
+    Sm6337Settings s; char *j; char buf[256];
+    Settings(&s); s.cols = 30; g_cols = 30; g_leftMargin = 0; g_wrapPage = TRUE;
+    LoadRtf(hWnd, RTF_HEAD "alpha beta gamma delta epsilon zeta eta theta\\par\\pard\\qc middle\\par}");
+    ApplyPageWidth();
+    Pump();
+    j = Job(&s);
+    printf("     печать:\n%s\n", j);
+    {
+        int line, n = (int)SendMessageA(g_hEdit, EM_GETLINECOUNT, 0, 0);
+        printf("     экран (%d строк):\n", n);
+        for (line = 0; line < n; line++) {
+            int k;
+            *(WORD *)buf = sizeof(buf) - 1;
+            k = (int)SendMessageA(g_hEdit, EM_GETLINE, line, (LPARAM)buf);
+            buf[k] = 0;
+            while (k && (buf[k - 1] == '\r' || buf[k - 1] == ' ')) buf[--k] = 0;
+            printf("       |%s|\n", buf);
+            if (line == 0) Check(strcmp(buf, "alpha beta gamma delta epsilon") == 0, "экран переносит строку там же, где печать (30 знаков)");
+        }
+    }
+    {
+        int cp = (int)SendMessageA(g_hEdit, EM_LINEINDEX, 2, 0);
+        double col = ScreenCol(cp);
+        printf("     «middle» на экране с колонки %.1f\n", col);
+        Check(col > 11.0 && col < 13.0, "центр на экране там же, где на печати (12-я колонка)");
+    }
+    g_wrapPage = FALSE; ApplyPageWidth(); Pump();
+    {
+        static char longline[600];
+        int i, n;
+        for (i = 0; i < 100; i++) memcpy(longline + i * 4, "abc ", 4);
+        SetWindowTextA(g_hEdit, longline);
+        Pump();
+        n = (int)SendMessageA(g_hEdit, EM_GETLINECOUNT, 0, 0);
+        printf("     400 знаков без переноса по листу: %d строк\n", n);
+        Check(n > 1 && (int)SendMessageA(g_hEdit, EM_LINEINDEX, 1, 0) > 40, "без переноса по листу строки переносятся по окну (800 точек)");
+    }
+    g_wrapPage = TRUE; g_cols = 82; ApplyPageWidth();
+}
+
 static void TestReplace(HWND hWnd)
 {
     char text[256]; CHARRANGE r; CHARFORMAT2A cf;
@@ -481,6 +524,7 @@ int main(void)
     TestPrinting(hWnd);
     TestTabsMatch(hWnd);
     TestSymbols(hWnd);
+    TestPageWidth(hWnd);
 
     printf("провалов: %d из %d\n", g_failed, g_total);
     UnloadPitchFonts();

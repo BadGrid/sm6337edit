@@ -34,6 +34,8 @@ text comes out crisp, as if printed from the printer's own ROM font.
   line). The printer cannot do this itself, so the program works from the real character widths and
   prints spaces: paper and print preview match. Lines wrap at word boundaries. Justify works only if the
   RichEdit version supports it (RichEdit 2.0 from Win98 does not: the paragraph stays left-aligned)
+- On screen, lines wrap at the page width, as in WordPad ("View -> wrap to page width", can be turned
+  off): centered text, the right edge and line breaks are where they will be on paper
 - Custom page limits (characters per line, lines per page, left margin, line spacing) — line wrapping
   either in the editor or by the printer (ESC Q/C)
 - Landscape orientation (a switch in the print settings): turning it on converts the page size

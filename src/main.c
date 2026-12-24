@@ -36,6 +36,7 @@ static int g_leftMargin = 0;  /* ESC l n, левое поле в символа�
 static BOOL g_landscape = FALSE;
 static BOOL g_printFileName = FALSE; /* печатать имя файла по центру первой строки листа */
 static HWND g_hToolbar;
+static BOOL g_wrapPage = TRUE; /* переносить строки на экране по ширине листа, а не окна */
 static BOOL g_inSelSync = FALSE; /* идёт программная смена выделения/формата: режим набора не трогать */
 static char g_iniPath[MAX_PATH] = "";
 static char g_helpPath[MAX_PATH] = ""; /* sm6337edit.hlp рядом с exe */
@@ -66,6 +67,7 @@ static void LoadSettings(void)
     if (g_leftMargin < 0 || g_leftMargin > 255) g_leftMargin = 0;
     g_landscape = GetPrivateProfileIntA("Settings", "Landscape", 0, g_iniPath) ? TRUE : FALSE;
     g_printFileName = GetPrivateProfileIntA("Settings", "PrintFileName", 0, g_iniPath) ? TRUE : FALSE;
+    g_wrapPage = GetPrivateProfileIntA("Settings", "WrapToPage", 1, g_iniPath) ? TRUE : FALSE;
 }
 
 /* Пересчёт размера страницы при смене ориентации: ширина и высота A4 — 297 и 210 мм, так что в
@@ -96,6 +98,7 @@ static void SaveSettings(void)
     UIntToStrA((unsigned long)g_leftMargin, v); WritePrivateProfileStringA("Settings", "LeftMargin", v, g_iniPath);
     UIntToStrA((unsigned long)(g_landscape ? 1 : 0), v); WritePrivateProfileStringA("Settings", "Landscape", v, g_iniPath);
     UIntToStrA((unsigned long)(g_printFileName ? 1 : 0), v); WritePrivateProfileStringA("Settings", "PrintFileName", v, g_iniPath);
+    UIntToStrA((unsigned long)(g_wrapPage ? 1 : 0), v); WritePrivateProfileStringA("Settings", "WrapToPage", v, g_iniPath);
 }
 
 /* n * 0.353мм, без float/sprintf — целыми, в сотых мм. */
@@ -587,6 +590,7 @@ static HMENU BuildMenu(void)
     HMENU hView = CreatePopupMenu();
     AppendMenuA(hView, MF_STRING, IDM_VIEW_TOOLBAR, "Панель &инструментов");
     AppendMenuA(hView, MF_STRING, IDM_VIEW_STATUSBAR, "&Строка состояния");
+    AppendMenuA(hView, MF_STRING, IDM_VIEW_WRAPPAGE, "Перенос по ширине &листа");
     AppendMenuA(hMenu, MF_POPUP, (UINT_PTR)hView, "&Вид");
 
     HMENU hHelp = CreatePopupMenu();
@@ -1367,6 +1371,7 @@ static void SyncMenuWithToolbar(HMENU hm)
         IDM_PARA_LEFT, IDM_PARA_CENTER, IDM_PARA_RIGHT, IDM_PARA_JUSTIFY
     };
     UpdateToolbarState();
+    CheckMenuItem(hm, IDM_VIEW_WRAPPAGE, MF_BYCOMMAND | (g_wrapPage ? MF_CHECKED : MF_UNCHECKED));
     for (int i = 0; i < (int)(sizeof(ids) / sizeof(ids[0])); i++) {
         LRESULT st = SendMessageA(g_hToolbar, TB_GETSTATE, ids[i], 0);
         if (st == -1) continue;
@@ -1475,6 +1480,23 @@ static void ParaCommand(int cmd)
                         "SM6337 Edit", MB_OK | MB_ICONINFORMATION);
     }
     SendMessageA(g_hEdit, EM_SETMODIFY, TRUE, 0);
+}
+
+/* Ширина строки на экране. «По ширине листа» — столько же знаков обычного шрифта, сколько войдёт в строку
+   при печати (знак 10 cpi на экране — 120 твипов): переносы, центр и правый край на экране там же, где на
+   бумаге. Иначе — по ширине окна. */
+static void ApplyPageWidth(void)
+{
+    static HDC dc; /* RichEdit меряет по этому DC всё время жизни окна, поэтому не освобождаем */
+    if (!g_hEdit) return;
+    if (g_wrapPage) {
+        int cols = g_cols - (g_leftMargin < g_cols ? g_leftMargin : g_cols - 1);
+        if (!dc) dc = CreateCompatibleDC(NULL);
+        /* +60 — ползнака запаса под курсор: без него строка ровно в cols знаков переносилась бы на экране */
+        SendMessageA(g_hEdit, EM_SETTARGETDEVICE, (WPARAM)dc, (LPARAM)cols * 120 + 60);
+    } else {
+        SendMessageA(g_hEdit, EM_SETTARGETDEVICE, 0, 0);
+    }
 }
 
 static void SetDocTitle(HWND hWnd)
@@ -1859,7 +1881,8 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
 
         int statusHeight = 20;
         g_hEdit = CreateWindowExA(WS_EX_CLIENTEDGE, g_richEditClass, "",
-            WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL,
+            /* по горизонтали прокручиваем, когда окно уже листа (ApplyPageWidth) */
+            WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_HSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_AUTOHSCROLL,
             0, toolbarHeight, rc.right, rc.bottom - statusHeight - toolbarHeight,
             hWnd, (HMENU)IDC_EDIT, GetModuleHandleA(NULL), NULL);
 
@@ -1889,6 +1912,7 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
 
         /* Без этого RichEdit не даёт набрать больше 32767 знаков */
         SendMessageA(g_hEdit, EM_EXLIMITTEXT, 0, 0x7FFFFFFE);
+        ApplyPageWidth();
         /* стартовая настройка (стопы табуляции, шрифт) — не правка: отменять нечего, документ не изменён */
         SendMessageA(g_hEdit, EM_EMPTYUNDOBUFFER, 0, 0);
         SendMessageA(g_hEdit, EM_SETMODIFY, FALSE, 0);
@@ -2295,8 +2319,14 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
             HeapFree(GetProcessHeap(), 0, job);
             return 0;
         }
+        case IDM_VIEW_WRAPPAGE:
+            g_wrapPage = !g_wrapPage;
+            ApplyPageWidth();
+            SaveSettings();
+            return 0;
         case IDM_FILE_PRINTSETUP:
             ShowSm6337SettingsDialog(hWnd);
+            ApplyPageWidth(); /* символов в строке и левое поле могли измениться */
             return 0;
         case IDM_JOKE_CRASH: {
             static const char *guilt[] = {

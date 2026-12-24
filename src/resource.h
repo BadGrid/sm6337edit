@@ -42,6 +42,7 @@
 
 #define IDM_VIEW_TOOLBAR    401
 #define IDM_VIEW_STATUSBAR  402
+#define IDM_VIEW_WRAPPAGE   403
 
 #define IDM_HELP_ABOUT      501
 #define IDM_HELP_CONTENTS   502
