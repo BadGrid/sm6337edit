@@ -1833,6 +1833,12 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
             SendMessageA(g_hEdit, EM_SETCHARFORMAT, SCF_DEFAULT, (LPARAM)&cf);
         }
 
+        /* Без этого RichEdit не даёт набрать больше 32767 знаков */
+        SendMessageA(g_hEdit, EM_EXLIMITTEXT, 0, 0x7FFFFFFE);
+        /* стартовая настройка (стопы табуляции, шрифт) — не правка: отменять нечего, документ не изменён */
+        SendMessageA(g_hEdit, EM_EMPTYUNDOBUFFER, 0, 0);
+        SendMessageA(g_hEdit, EM_SETMODIFY, FALSE, 0);
+
         SetFocus(g_hEdit);
         UpdateToolbarState();
         SetTimer(hWnd, TB_TIMER_ID, 200, NULL);
