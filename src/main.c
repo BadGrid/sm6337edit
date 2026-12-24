@@ -1913,6 +1913,32 @@ static BOOL OpenDocumentPath(HWND hWnd, const char *name)
     return TRUE;
 }
 
+/* Есть ли в документе оформление, которое пропадёт в .txt: начертания, другой шаг печати,
+   выравнивание, отступы. */
+static BOOL HasFormatting(void)
+{
+    const DWORD mask = CFM_BOLD | CFM_ITALIC | CFM_UNDERLINE | CFM_STRIKEOUT | CFM_SUPERSCRIPT | CFM_FACE;
+    const DWORD fx = CFE_BOLD | CFE_ITALIC | CFE_UNDERLINE | CFE_STRIKEOUT | CFE_SUPERSCRIPT | CFE_SUBSCRIPT;
+    const DWORD pmask = PFM_ALIGNMENT | PFM_STARTINDENT | PFM_OFFSET;
+    CHARRANGE old, all = { 0, -1 };
+    CHARFORMAT2A cf;
+    PARAFORMAT pf;
+    ZeroMemory(&cf, sizeof(cf)); cf.cbSize = sizeof(cf);
+    ZeroMemory(&pf, sizeof(pf)); pf.cbSize = sizeof(pf);
+    g_inSelSync = TRUE;
+    SendMessageA(g_hEdit, EM_HIDESELECTION, TRUE, FALSE);
+    SendMessageA(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&old);
+    SendMessageA(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&all);
+    SendMessageA(g_hEdit, EM_GETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
+    SendMessageA(g_hEdit, EM_GETPARAFORMAT, 0, (LPARAM)&pf);
+    SendMessageA(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&old);
+    SendMessageA(g_hEdit, EM_HIDESELECTION, FALSE, FALSE);
+    g_inSelSync = FALSE;
+    /* бит в dwMask снят — значит, в разных местах документа по-разному */
+    return (cf.dwMask & mask) != mask || (cf.dwEffects & fx) || strcmp(cf.szFaceName, g_faceNormal) != 0 ||
+           (pf.dwMask & pmask) != pmask || pf.wAlignment != PFA_LEFT || pf.dxStartIndent != 0 || pf.dxOffset != 0;
+}
+
 /* Сохранить (saveAs — всегда спросить имя). Формат по расширению: .txt — обычный текст, иначе RTF.
    Пишем во временный файл и только потом подменяем им старый: если запись оборвётся, прежний
    файл не потеряется. */
@@ -1940,6 +1966,10 @@ static BOOL SaveDocument(HWND hWnd, BOOL saveAs)
     } else {
         strcpy(path, g_curFile);
     }
+    if (IsTextPath(path) && HasFormatting() &&
+        MessageBoxA(hWnd, "В .txt сохранится только текст: жирный, подчёркнутый, шаг печати, выравнивание и отступы пропадут.\n"
+                          "Сохранить без оформления? («Нет» — тогда «Сохранить как...» и тип RTF.)",
+                    "SM6337 Edit", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return FALSE;
     strcpy(tmp, path);
     strcat(tmp, ".tmp");
 

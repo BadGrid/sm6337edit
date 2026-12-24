@@ -910,6 +910,29 @@ static void TestFormatModify(HWND hWnd)
     }
 }
 
+/* Сохранение в .txt: без оформления — молча, с оформлением — предупреждение. */
+static void TestTxtWarning(HWND hWnd)
+{
+    static const struct { const char *rtf; int boxes; const char *what; } c[] = {
+        { RTF_HEAD "plain\\par two\\par}", 0, ".txt без оформления сохраняется молча" },
+        { RTF_HEAD "one \\b two\\b0\\par}", 1, ".txt: часть текста жирная — предупреждение" },
+        { RTF_HEAD "\\qc mid\\par}", 1, ".txt: выравнивание — предупреждение" },
+        { RTF_HEAD "\\f1 small\\par}", 1, ".txt: другой шаг печати — предупреждение" } };
+    int i;
+    for (i = 0; i < 4; i++) {
+        CHARRANGE r = { 2, 3 }, got;
+        WriteBytes("warn.txt", "x", 1);
+        LoadRtf(hWnd, c[i].rtf);
+        strcpy(g_curFile, "warn.txt");
+        SendMessageA(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&r);
+        g_boxes = 0;
+        SaveDocument(hWnd, FALSE);
+        SendMessageA(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&got);
+        Check(g_boxes == c[i].boxes && got.cpMin == 2 && got.cpMax == 3, c[i].what);
+    }
+    g_curFile[0] = 0;
+}
+
 /* Бланки: подчёркнутые пробелы в конце строки и подчёркнутый таб должны печататься чертой. */
 static void TestBlanks(HWND hWnd)
 {
@@ -1138,6 +1161,7 @@ int main(void)
     TestLossy(hWnd);
     TestInherit(hWnd);
     TestFormatModify(hWnd);
+    TestTxtWarning(hWnd);
     TestShortcuts(hWnd);
     TestViewToggles(hWnd);
     TestFormatButtons(hWnd);
