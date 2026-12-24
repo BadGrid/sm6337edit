@@ -765,6 +765,29 @@ static void TestCaretPos(HWND hWnd)
     (void)hWnd;
 }
 
+/* «Создать» и «Открыть» начинают с обычного набора, а не с того, что было включено в прошлом документе. */
+static void TestNewResetsTyping(HWND hWnd)
+{
+    SendMessageA(g_hEdit, EM_SETMODIFY, FALSE, 0);
+    SendMessageA(hWnd, WM_COMMAND, IDM_FILE_NEW, 0); Pump();
+    SendMessageA(hWnd, WM_COMMAND, IDM_FORMAT_BOLD, 0); Pump();
+    SendMessageA(hWnd, WM_COMMAND, IDM_FORMAT_PITCH17, 0); Pump();
+    Type("x");
+    SendMessageA(g_hEdit, EM_SETMODIFY, FALSE, 0);
+    SendMessageA(hWnd, WM_COMMAND, IDM_FILE_NEW, 0); Pump();
+    Check(!SendMessageA(g_hToolbar, TB_ISBUTTONCHECKED, IDM_FORMAT_BOLD, 0) && !g_typing.bold, "«Создать»: кнопка «жирный» отжата");
+    Type("y");
+    Check(!(FormatAt(0).dwEffects & CFE_BOLD) && !strcmp(FormatAt(0).szFaceName, g_faceNormal), "«Создать»: набор снова обычный (не жирный, шаг 10)");
+    SendMessageA(hWnd, WM_COMMAND, IDM_FORMAT_UNDERLINE, 0); Pump();
+    SendMessageA(g_hEdit, EM_SETMODIFY, FALSE, 0);
+    WriteBytes("t.txt", "abc", 3);
+    OpenDocumentPath(hWnd, "t.txt"); Pump();
+    { CHARRANGE r; r.cpMin = r.cpMax = 3; SendMessageA(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&r); Pump(); }
+    Type("d");
+    Check(!(FormatAt(3).dwEffects & CFE_UNDERLINE), "«Открыть»: подчёркивание из прошлого документа не тянется");
+    SendMessageA(g_hEdit, EM_SETMODIFY, FALSE, 0);
+}
+
 static void TestReplace(HWND hWnd)
 {
     char text[256]; CHARRANGE r; CHARFORMAT2A cf;
@@ -862,6 +885,7 @@ int main(void)
     TestTextFiles(hWnd);
     TestWrapRandom(hWnd);
     TestCaretPos(hWnd);
+    TestNewResetsTyping(hWnd);
 
     printf("провалов: %d из %d\n", g_failed, g_total);
     UnloadPitchFonts();

@@ -36,6 +36,7 @@ static int g_leftMargin = 0;  /* ESC l n, левое поле в символа�
 static BOOL g_landscape = FALSE;
 static BOOL g_printFileName = FALSE; /* печатать имя файла по центру первой строки листа */
 static HWND g_hToolbar;
+static void ResetTyping(void); /* новый или открытый документ начинается с обычного набора */
 static BOOL g_wrapPage = TRUE; /* переносить строки на экране по ширине листа, а не окна */
 static BOOL g_inSelSync = FALSE; /* идёт программная смена выделения/формата: режим набора не трогать */
 static char g_iniPath[MAX_PATH] = "";
@@ -1269,6 +1270,13 @@ static struct { BOOL bold, under, strike, sup, sub; const char *face; long heigh
 static unsigned long g_changeSeq = 0; /* растёт при каждой правке текста (EN_CHANGE) */
 static unsigned long g_syncSeq = 0;   /* значение на момент последней обработки смены выделения */
 
+static void ResetTyping(void)
+{
+    g_typing.bold = g_typing.under = g_typing.strike = g_typing.sup = g_typing.sub = FALSE;
+    g_typing.face = NULL;
+    g_typing.height = 200;
+}
+
 static void TypingToFormat(CHARFORMAT2A *cf)
 {
     ZeroMemory(cf, sizeof(*cf));
@@ -1712,6 +1720,7 @@ static BOOL OpenDocumentPath(HWND hWnd, const char *path)
         return FALSE;
     }
     strcpy(g_curFile, path);
+    ResetTyping();
     SetTabStops();
     SendMessageA(g_hEdit, EM_SETMODIFY, FALSE, 0);
     SendMessageA(g_hEdit, EM_EMPTYUNDOBUFFER, 0, 0);
@@ -2209,6 +2218,7 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
         case IDM_FILE_NEW:
             if (!AskSaveChanges(hWnd)) return 0;
             SetWindowTextA(g_hEdit, "");
+            ResetTyping();
             SetTabStops();
             g_curFile[0] = 0;
             SendMessageA(g_hEdit, EM_SETMODIFY, FALSE, 0);
