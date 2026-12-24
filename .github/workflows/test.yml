@@ -1,0 +1,31 @@
+name: test
+
+# Проверки редактора с настоящим RichEdit 2.0 (redist/riched20.dll) в wine: раскладка абзацев,
+# печать в «принтер»-файл, замена, режим набора. См. tests/harness.c.
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Установить mingw32, wine и виртуальный экран
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            gcc-mingw-w64-i686 binutils-mingw-w64-i686 wine wine64 wine32:i386 xvfb xauth locales
+          sudo locale-gen ru_RU.UTF-8
+
+      - name: Тесты
+        run: tests/run.sh
+
+      - name: Журнал wine при провале
+        if: failure()
+        run: tail -n 50 build/tests/wine.log build/tests/wineboot.log || true
