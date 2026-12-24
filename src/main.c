@@ -1252,7 +1252,8 @@ static unsigned char *BuildPrintJob(const Sm6337Settings *settings, int *outLine
 static DWORD CALLBACK StreamOutToFile(DWORD_PTR dwCookie, LPBYTE pbBuff, LONG cb, LONG *pcb)
 {
     DWORD written = 0;
-    if (!WriteFile((HANDLE)dwCookie, pbBuff, cb, &written, NULL)) return 1;
+    /* на полном диске запись может пройти частично — это тоже ошибка, иначе обрывок заменит файл */
+    if (!WriteFile((HANDLE)dwCookie, pbBuff, cb, &written, NULL) || written != (DWORD)cb) return 1;
     *pcb = (LONG)written;
     return 0;
 }
