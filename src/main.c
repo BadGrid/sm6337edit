@@ -36,6 +36,7 @@ static int g_leftMargin = 0;  /* ESC l n, левое поле в символа�
 static BOOL g_landscape = FALSE;
 static BOOL g_printFileName = FALSE; /* печатать имя файла по центру первой строки листа */
 static HWND g_hToolbar;
+static BOOL g_inSelSync = FALSE; /* идёт программная смена выделения/формата: режим набора не трогать */
 static char g_iniPath[MAX_PATH] = "";
 static char g_helpPath[MAX_PATH] = ""; /* sm6337edit.hlp рядом с exe */
 static char g_curFile[MAX_PATH] = "";
@@ -855,6 +856,40 @@ static void ReadParaFmt(ParaFmt *pf, int cp, int cols, double startCol)
     }
 }
 
+/* Формат куска [a, b). Если внутри него что-то различается, соответствующий бит dwMask сброшен. */
+static void GetRangeFormat(LONG a, LONG b, CHARFORMAT2A *cf)
+{
+    CHARRANGE cr; cr.cpMin = a; cr.cpMax = b;
+    SendMessageA(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&cr);
+    ZeroMemory(cf, sizeof(*cf)); cf->cbSize = sizeof(*cf);
+    SendMessageA(g_hEdit, EM_GETCHARFORMAT, SCF_SELECTION, (LPARAM)cf);
+}
+
+/* Конец куска с одинаковым форматом печати, начинающегося в cp (не дальше end); cf — его формат.
+   Спрашивать RichEdit о каждом знаке — это два сообщения на знак, на большом документе сбор задания
+   на старой машине шёл бы десятки секунд; кусок ищется удвоением и делением пополам. */
+#define SM_CF_PRINT (CFM_FACE | CFM_SIZE | CFM_BOLD | CFM_UNDERLINE | CFM_STRIKEOUT | CFM_SUPERSCRIPT)
+static LONG FindRun(LONG cp, LONG end, CHARFORMAT2A *cf)
+{
+    LONG good = cp + 1, bad = 0;
+    CHARFORMAT2A probe;
+    GetRangeFormat(cp, cp + 1, cf);
+    while (good < end) {
+        LONG next = cp + (good - cp) * 2;
+        if (next > end) next = end;
+        GetRangeFormat(cp, next, &probe);
+        if ((probe.dwMask & SM_CF_PRINT) != SM_CF_PRINT) { bad = next; break; }
+        good = next;
+    }
+    while (bad && bad - good > 1) {
+        LONG mid = good + (bad - good) / 2;
+        GetRangeFormat(cp, mid, &probe);
+        if ((probe.dwMask & SM_CF_PRINT) == SM_CF_PRINT) good = mid;
+        else bad = mid;
+    }
+    return good;
+}
+
 /* «Печать выделенного»: BuildPrintJob берёт в задание только знаки с позициями [g_selMin, g_selMax) */
 static BOOL g_printSel = FALSE;
 static int g_selMin, g_selMax;
@@ -887,6 +922,7 @@ static unsigned char *BuildPrintJob(const Sm6337Settings *settings, int *outLine
     }
 
     SendMessageA(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&savedSel);
+    g_inSelSync = TRUE; /* выделяем по кускам только для чтения формата — режим набора не трогать */
 
     PbPut(&cx.b, 0x1B); PbPut(&cx.b, '@');                                              /* ESC @ — сброс устройства */
     PbPut(&cx.b, 0x1B); PbPut(&cx.b, 'R'); PbPut(&cx.b, (unsigned char)settings->codeTable); /* кодовая таблица */
@@ -929,6 +965,10 @@ static unsigned char *BuildPrintJob(const Sm6337Settings *settings, int *outLine
         ParaFmt pf;
         int m = 0;
         int cp0 = cp;
+        LONG paraEnd = cp, runEnd = cp;   /* конец абзаца и куска с одинаковым форматом */
+        CHARFORMAT2A cf;
+        int look;
+        for (look = i; look < len && text[look] != '\r' && text[look] != '\n'; look++) paraEnd++;
         ReadParaFmt(&pf, cp, settings->cols, cx.startCol);
         for (;;) {
             unsigned char raw;
@@ -948,11 +988,8 @@ static unsigned char *BuildPrintJob(const Sm6337Settings *settings, int *outLine
                 if (raw == '\t') { ce->tab = TRUE; m++; }
                 else if (raw == 0x0B) { ce->brk = TRUE; m++; }
                 else if (raw >= 32 && raw != 127) {
-                    CHARRANGE cr; CHARFORMAT2A cf; BOOL el, co, ex; double cpi;
-                    cr.cpMin = cp; cr.cpMax = cp + 1;
-                    SendMessageA(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&cr);
-                    ZeroMemory(&cf, sizeof(cf)); cf.cbSize = sizeof(cf);
-                    SendMessageA(g_hEdit, EM_GETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
+                    BOOL el, co, ex; double cpi;
+                    if (cp >= runEnd) runEnd = FindRun(cp, paraEnd, &cf);
                     cpi = PitchCpiFromFormat(cf.szFaceName, cf.yHeight, &el, &co, &ex);
                     ce->ch = (raw == 0xA0) ? ' ' : raw;
                     ce->a.bold = (cf.dwEffects & CFE_BOLD) ? 1 : 0;
@@ -991,6 +1028,7 @@ static unsigned char *BuildPrintJob(const Sm6337Settings *settings, int *outLine
     }
 
     SendMessageA(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&savedSel); /* вернуть выделение как было */
+    g_inSelSync = FALSE;
 
     HeapFree(GetProcessHeap(), 0, text);
     HeapFree(GetProcessHeap(), 0, cells);
@@ -1025,7 +1063,6 @@ static char g_findBuf[128] = "";
 static char g_replBuf[128] = "";
 static BOOL g_findIsReplace; /* открытое окно — «Заменить» (а не «Найти») */
 static DWORD g_findFlags = FR_DOWN;
-static BOOL g_inSelSync = FALSE; /* идёт программная смена выделения/формата: режим набора не трогать */
 
 /* Ищет g_findBuf от конца выделения вниз; при промахе — ещё раз с начала. */
 static void DoFindNext(HWND hWnd)

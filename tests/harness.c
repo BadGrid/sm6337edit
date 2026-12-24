@@ -221,6 +221,78 @@ static void TestSelectionPrint(HWND hWnd)
     if (strncmp(j, "two\nthree", 9)) DumpFail(j);
 }
 
+/* Большой документ: сколько идёт сбор задания и не уезжает ли при этом экран. */
+static void TestBigDocument(HWND hWnd)
+{
+    static char rtf[200000];
+    Sm6337Settings s; DWORD t; int i, first0, first1, lines = 0; DWORD len = 0;
+    unsigned char *job; CHARRANGE r0, r1; size_t k;
+    Settings(&s);
+    k = (size_t)sprintf(rtf, "%s", RTF_HEAD);
+    for (i = 0; i < 400; i++) k += (size_t)sprintf(rtf + k, "line %03d: the quick brown fox jumps over the lazy dog\\par ", i);
+    sprintf(rtf + k, "}");
+    LoadRtf(hWnd, rtf);
+    r0.cpMin = r0.cpMax = 10; SendMessageA(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&r0);
+    SendMessageA(g_hEdit, EM_LINESCROLL, 0, -100000);
+    SendMessageA(g_hEdit, EM_LINESCROLL, 0, 200); /* курсор наверху, а смотрим середину документа */
+    Pump();
+    first0 = (int)SendMessageA(g_hEdit, EM_GETFIRSTVISIBLELINE, 0, 0);
+    t = GetTickCount();
+    job = BuildPrintJob(&s, &lines, &len);
+    t = GetTickCount() - t;
+    if (job) HeapFree(GetProcessHeap(), 0, job);
+    Pump();
+    first1 = (int)SendMessageA(g_hEdit, EM_GETFIRSTVISIBLELINE, 0, 0);
+    SendMessageA(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&r1);
+    printf("     %d знаков, сбор задания %lu мс, первая видимая строка %d -> %d\n",
+           GetWindowTextLengthA(g_hEdit), (unsigned long)t, first0, first1);
+    Check(first0 == first1, "сбор задания печати не перематывает документ");
+    Check(r1.cpMin == r0.cpMin && r1.cpMax == r0.cpMax, "сбор задания печати не сдвигает курсор");
+    Check(t < 3000, "400 строк собираются быстрее трёх секунд");
+}
+
+/* Чтение формата кусками (FindRun) должно давать то же, что и по одному знаку, на любом наборе начертаний. */
+static void TestRuns(HWND hWnd)
+{
+    static const DWORD fx[] = { CFE_BOLD, CFE_UNDERLINE, CFE_STRIKEOUT, CFE_SUPERSCRIPT, CFE_SUBSCRIPT };
+    static const DWORD fm[] = { CFM_BOLD, CFM_UNDERLINE, CFM_STRIKEOUT, CFM_SUPERSCRIPT, CFM_SUBSCRIPT };
+    int round, bad = 0, runs = 0, chars = 0;
+    srand(1234);
+    for (round = 0; round < 30; round++) {
+        char text[161]; int i, len = 40 + rand() % 120, edits = 1 + rand() % 25;
+        CHARRANGE r; CHARFORMAT2A cf, one;
+        LONG cp, end;
+        for (i = 0; i < len; i++) text[i] = (char)('a' + i % 26);
+        text[len] = 0;
+        SetWindowTextA(g_hEdit, text);
+        for (i = 0; i < edits; i++) {
+            int kind = rand() % 7;
+            r.cpMin = rand() % len; r.cpMax = r.cpMin + 1 + rand() % (i % 3 ? 3 : 40);
+            if (r.cpMax > len) r.cpMax = len;
+            SendMessageA(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&r);
+            ZeroMemory(&cf, sizeof(cf)); cf.cbSize = sizeof(cf);
+            if (kind < 5) { cf.dwMask = fm[kind]; cf.dwEffects = (rand() % 3) ? fx[kind] : 0; }
+            else if (kind == 5) { cf.dwMask = CFM_FACE; strcpy(cf.szFaceName, (rand() % 2) ? g_faceElite : g_faceCond); }
+            else { cf.dwMask = CFM_SIZE; cf.yHeight = (rand() % 2) ? 200 : 280; }
+            SendMessageA(g_hEdit, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
+        }
+        for (cp = 0; cp < len; cp = end) {
+            LONG k;
+            end = FindRun(cp, len, &cf);
+            if (end <= cp || end > len) { bad++; break; }
+            runs++;
+            for (k = cp; k < end; k++) {
+                const DWORD all = CFE_BOLD | CFE_UNDERLINE | CFE_STRIKEOUT | CFE_SUPERSCRIPT | CFE_SUBSCRIPT;
+                GetRangeFormat(k, k + 1, &one);
+                chars++;
+                if ((one.dwEffects & all) != (cf.dwEffects & all) || one.yHeight != cf.yHeight || strcmp(one.szFaceName, cf.szFaceName)) bad++;
+            }
+        }
+    }
+    printf("     проверено знаков: %d, кусков: %d, расхождений: %d\n", chars, runs, bad);
+    Check(bad == 0, "формат кусками совпадает с посимвольным (30 случайных текстов)");
+}
+
 static void TestReplace(HWND hWnd)
 {
     char text[256]; CHARRANGE r; CHARFORMAT2A cf;
@@ -288,6 +360,8 @@ int main(void)
     TestNewAndLimit(hWnd);
     TestSelectionPrint(hWnd);
     TestReplace(hWnd);
+    TestRuns(hWnd);
+    TestBigDocument(hWnd);
 
     printf("провалов: %d из %d\n", g_failed, g_total);
     UnloadPitchFonts();
