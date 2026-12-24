@@ -697,6 +697,54 @@ static void TestTextFiles(HWND hWnd)
     if (strncmp(got, want, strlen(want))) DumpFail(got);
 }
 
+/* Переносы на экране (по ширине листа) против переносов на печати — на случайных абзацах. */
+static void TestWrapRandom(HWND hWnd)
+{
+    static char text[2048], job[8192], screen[8192];
+    Sm6337Settings s; int round, bad = 0, lines = 0, shown = 0;
+    (void)hWnd;
+    srand(4321);
+    for (round = 0; round < 300; round++) {
+        int cols = 20 + rand() % 60, len = 20 + rand() % 300, i = 0, n, line, k = 0;
+        while (i < len) {
+            int w = 1 + rand() % (rand() % 8 ? 8 : 25);
+            while (w-- && i < len) text[i++] = (char)('a' + rand() % 26);
+            w = rand() % 10 ? 1 : 2 + rand() % 3;
+            while (w-- && i < len) text[i++] = ' ';
+        }
+        while (i && text[i - 1] == ' ') i--;
+        text[i] = 0;
+        Settings(&s); s.cols = cols; g_cols = cols; g_leftMargin = 0; g_wrapPage = TRUE;
+        SendMessageA(g_hEdit, EM_SETSEL, 0, -1);
+        SetWindowTextA(g_hEdit, text);
+        ApplyPageWidth();
+        strcpy(job, Job(&s));
+        { char *t = strstr(job, "<P>"); if (t) *t = 0; }
+        n = (int)SendMessageA(g_hEdit, EM_GETLINECOUNT, 0, 0);
+        for (line = 0; line < n; line++) {
+            int got;
+            *(WORD *)(screen + k) = 500;
+            got = (int)SendMessageA(g_hEdit, EM_GETLINE, line, (LPARAM)(screen + k));
+            while (got && (screen[k + got - 1] == ' ' || screen[k + got - 1] == '\r')) got--;
+            k += got;
+            if (line < n - 1) screen[k++] = '\n';
+        }
+        screen[k] = 0;
+        { /* в задании хвостовых пробелов нет — сравниваем строки без них */
+            size_t a = strlen(job);
+            while (a && (job[a - 1] == '\n' || job[a - 1] == ' ')) job[--a] = 0;
+        }
+        lines += n;
+        if (strcmp(job, screen)) {
+            bad++;
+            if (!shown++) printf("     расхождение при ширине %d:\n---- печать\n%s\n---- экран\n%s\n----\n", cols, job, screen);
+        }
+    }
+    printf("     300 абзацев, %d строк, расхождений: %d\n", lines, bad);
+    Check(bad == 0, "переносы на экране совпадают с печатью (300 случайных абзацев)");
+    g_cols = 82; ApplyPageWidth();
+}
+
 static void TestReplace(HWND hWnd)
 {
     char text[256]; CHARRANGE r; CHARFORMAT2A cf;
@@ -792,6 +840,7 @@ int main(void)
     TestPastePlain(hWnd);
     TestPrinterFonts(hWnd);
     TestTextFiles(hWnd);
+    TestWrapRandom(hWnd);
 
     printf("провалов: %d из %d\n", g_failed, g_total);
     UnloadPitchFonts();
