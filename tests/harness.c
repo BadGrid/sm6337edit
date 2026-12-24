@@ -888,6 +888,28 @@ static void TestInherit(HWND hWnd)
     }
 }
 
+/* Правка одного только оформления тоже помечает документ изменённым — иначе закроется без вопроса. */
+static void TestFormatModify(HWND hWnd)
+{
+    static const struct { UINT id; const char *name; } cmd[] = {
+        { IDM_FORMAT_BOLD, "жирный" }, { IDM_FORMAT_UNDERLINE, "подчёркнутый" }, { IDM_FORMAT_PITCH12, "шаг 12" },
+        { IDM_FORMAT_DOUBLESTRIKE, "двойная печать" }, { IDM_FORMAT_EXPANDED, "расширенная" },
+        { IDM_FORMAT_SUPERSCRIPT, "верхний индекс" }, { IDM_PARA_CENTER, "по центру" }, { IDM_PARA_JUSTIFY, "по ширине" },
+        { IDM_PARA_INDENT, "отступ" } };
+    int i;
+    for (i = 0; i < (int)(sizeof(cmd) / sizeof(cmd[0])); i++) {
+        CHARRANGE all = { 0, -1 };
+        char what[128];
+        LoadRtf(hWnd, RTF_HEAD "some words here\\par}");
+        SendMessageA(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&all);
+        SendMessageA(g_hEdit, EM_SETMODIFY, FALSE, 0);
+        SendMessageA(hWnd, WM_COMMAND, cmd[i].id, 0);
+        sprintf(what, "только оформление (%s) помечает документ изменённым", cmd[i].name);
+        Check(SendMessageA(g_hEdit, EM_GETMODIFY, 0, 0) != 0, what);
+        SendMessageA(g_hEdit, EM_SETMODIFY, FALSE, 0);
+    }
+}
+
 /* Бланки: подчёркнутые пробелы в конце строки и подчёркнутый таб должны печататься чертой. */
 static void TestBlanks(HWND hWnd)
 {
@@ -1115,6 +1137,7 @@ int main(void)
     TestBinary(hWnd);
     TestLossy(hWnd);
     TestInherit(hWnd);
+    TestFormatModify(hWnd);
     TestShortcuts(hWnd);
     TestViewToggles(hWnd);
     TestFormatButtons(hWnd);
