@@ -578,6 +578,30 @@ static void TestEveryday(HWND hWnd)
     if (strncmp(j, "###### ######\n        # #####\n\n#########", 40)) DumpFail(j);
 }
 
+/* Листы в предпросмотре те же, что при печати по листам, при любом интервале строк. */
+static void TestPreviewPages(HWND hWnd)
+{
+    static unsigned char job[4096];
+    Sm6337Settings s; int ls, i, bad = 0; DWORD n;
+    (void)hWnd;
+    Settings(&s); s.lines = 70;
+    for (ls = 0; ls <= 36; ls += 6) {
+        int perSheet = ls ? (int)((double)s.lines * 12.0 / (double)ls + 0.001) : s.lines; /* как в команде «Печать» */
+        s.lineSpacing = ls;
+        for (n = 0, i = 0; i < perSheet; i++) { job[n++] = 'x'; job[n++] = 13; job[n++] = 10; }
+        ParseJob(job, n, &s);
+        if (g_pages != 1) bad++;                     /* ровно лист — один лист */
+        HeapFree(GetProcessHeap(), 0, g_gl); g_gl = NULL;
+        job[n++] = 'y';
+        ParseJob(job, n, &s);
+        if (g_pages != 2) bad++;                     /* на строку больше — два */
+        if (bad) printf("     интервал %d: на лист %d, в предпросмотре %d\n", ls, perSheet, g_linesPerPage);
+        HeapFree(GetProcessHeap(), 0, g_gl); g_gl = NULL; g_glCount = 0;
+        if (bad) break;
+    }
+    Check(bad == 0, "предпросмотр делит на листы так же, как печать (интервалы 0..36)");
+}
+
 static void TestReplace(HWND hWnd)
 {
     char text[256]; CHARRANGE r; CHARFORMAT2A cf;
@@ -652,6 +676,7 @@ int main(void)
     TestSymbols(hWnd);
     TestPageWidth(hWnd);
     TestEveryday(hWnd);
+    TestPreviewPages(hWnd);
 
     printf("провалов: %d из %d\n", g_failed, g_total);
     UnloadPitchFonts();

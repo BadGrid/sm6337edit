@@ -106,7 +106,8 @@ static BOOL ParseJob(const unsigned char *job, DWORD len, const Sm6337Settings *
     g_glCount = 0;
     g_pages = 1;
     g_linesPerPage = s->lines > 0 ? s->lines : 70;
-    g_lineH = (s->lineSpacing > 0) ? (float)s->lineSpacing * 1.3342f : PV_LINE_PX;
+    /* ESC A n — n/72 дюйма, при 96 dpi это n*4/3 px (ровно: с 1,3342 при n=12 на лист влезало на строку меньше) */
+    g_lineH = (s->lineSpacing > 0) ? (float)s->lineSpacing * 4.0f / 3.0f : PV_LINE_PX;
     if (s->pageMode == SM_PAGEMODE_PRINTER) {
         /* принтер сам режет страницы: ESC C n — длина формата в строках ТЕКУЩЕГО интервала */
         g_pageHeightPx = (float)g_linesPerPage * g_lineH;
@@ -189,8 +190,9 @@ static BOOL ParseJob(const unsigned char *job, DWORD len, const Sm6337Settings *
     }
     g_contentW = PV_PAPER_W;
     if (maxRight + 6.0f > g_contentW) g_contentW = maxRight + 6.0f; /* строка шире листа: показать, насколько */
-    g_pages = page + 1;
-    if (g_glCount == 0) g_pages = 1;
+    /* листов — по последнему напечатанному знаку: «пустые строки после печати» и текст ровно в лист
+       не дают лишнего пустого листа (печать по листам его тоже не печатает) */
+    g_pages = g_glCount ? g_gl[g_glCount - 1].page + 1 : 1;
     return TRUE;
 }
 
