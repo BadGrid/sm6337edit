@@ -36,6 +36,7 @@ text comes out crisp, as if printed from the printer's own ROM font.
   RichEdit version supports it (RichEdit 2.0 from Win98 does not: the paragraph stays left-aligned)
 - On screen, lines wrap at the page width, as in WordPad ("View -> wrap to page width", can be turned
   off): centered text, the right edge and line breaks are where they will be on paper
+- The status bar shows where the caret is on paper: sheet, line and character
 - Custom page limits (characters per line, lines per page, left margin, line spacing) — line wrapping
   either in the editor or by the printer (ESC Q/C)
 - Landscape orientation (a switch in the print settings): turning it on converts the page size

@@ -1339,6 +1339,30 @@ static BOOL TypingFormatCommand(UINT cmd)
     return TRUE;
 }
 
+/* Где курсор на бумаге: «Лист 2, строка 5, знак 12» — по строкам на экране. Они совпадают с печатными,
+   когда включён перенос по ширине листа; без него номер листа не показываем. */
+static void FormatCaretPos(char *out)
+{
+    CHARRANGE sel; char num[12];
+    LONG line, col, perSheet;
+    SendMessageA(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&sel);
+    line = (LONG)SendMessageA(g_hEdit, EM_EXLINEFROMCHAR, 0, sel.cpMin);
+    col = sel.cpMin - (LONG)SendMessageA(g_hEdit, EM_LINEINDEX, (WPARAM)line, 0) + 1;
+    out[0] = 0;
+    if (g_wrapPage && g_pageMode == SM_PAGEMODE_SOFTWARE) {
+        perSheet = g_lines;
+        if (g_lineSpacing > 0) perSheet = (LONG)((double)g_lines * 12.0 / (double)g_lineSpacing + 0.001);
+        if (perSheet < 1) perSheet = 1;
+        if (g_printFileName) line += 2; /* имя файла и пустая строка над текстом */
+        strcat(out, "Лист "); UIntToStrA((unsigned long)(line / perSheet + 1), num); strcat(out, num);
+        strcat(out, ", ");
+        line %= perSheet;
+    }
+    strcat(out, "строка "); UIntToStrA((unsigned long)(line + 1), num); strcat(out, num);
+    strcat(out, ", знак "); UIntToStrA((unsigned long)col, num); strcat(out, num);
+    strcat(out, "   |   ");
+}
+
 static void UpdateToolbarState(void)
 {
     if (!g_hToolbar || !g_hEdit) return;
@@ -1385,12 +1409,13 @@ static void UpdateToolbarState(void)
     /* Строка состояния: что сейчас у выделения/курсора. Заодно показывает, подключились ли
        свои шрифты шага — так сразу видно, почему шаг не меняет вид. */
     if (g_hStatus) {
-        static char last[200] = "";
-        char txt[200] = "";
+        static char last[300] = "";
+        char txt[300] = "";
         BOOL e, c, x;
         long h = (cf.dwMask & CFM_SIZE) ? cf.yHeight : 200;
         double cpi = faceKnown ? PitchCpiFromFormat(cf.szFaceName, h, &e, &c, &x) : 10.0;
-        strcpy(txt, "Шаг печати: ");
+        FormatCaretPos(txt);
+        strcat(txt, "Шаг печати: ");
         if (!faceKnown) strcat(txt, "разный");
         else if (cpi > 15.0) strcat(txt, "17");
         else if (cpi > 11.0) strcat(txt, "12");

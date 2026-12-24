@@ -745,6 +745,26 @@ static void TestWrapRandom(HWND hWnd)
     g_cols = 82; ApplyPageWidth();
 }
 
+/* Строка состояния: лист, строка и знак под курсором. */
+static void TestCaretPos(HWND hWnd)
+{
+    static char text[600]; char out[128]; CHARRANGE r; int i;
+    for (i = 0; i < 12; i++) sprintf(text + strlen(text), "line%d\r\n", i + 1);
+    SendMessageA(g_hEdit, EM_SETSEL, 0, -1);
+    SetWindowTextA(g_hEdit, text);
+    g_cols = 40; g_lines = 5; g_lineSpacing = 0; g_printFileName = FALSE; g_wrapPage = TRUE; g_pageMode = SM_PAGEMODE_SOFTWARE;
+    ApplyPageWidth();
+    r.cpMin = r.cpMax = (LONG)SendMessageA(g_hEdit, EM_LINEINDEX, 6, 0) + 2;
+    SendMessageA(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&r);
+    FormatCaretPos(out);
+    Check(strncmp(out, "Лист 2, строка 2, знак 3", strlen("Лист 2, строка 2, знак 3")) == 0, "позиция курсора: лист, строка, знак");
+    if (strncmp(out, "Лист 2", 6)) DumpFail(out);
+    g_wrapPage = FALSE; FormatCaretPos(out);
+    Check(strncmp(out, "строка 7, знак 3", strlen("строка 7, знак 3")) == 0, "без переноса по листу — только строка и знак");
+    g_wrapPage = TRUE; g_cols = 82; g_lines = 70; ApplyPageWidth();
+    (void)hWnd;
+}
+
 static void TestReplace(HWND hWnd)
 {
     char text[256]; CHARRANGE r; CHARFORMAT2A cf;
@@ -841,6 +861,7 @@ int main(void)
     TestPrinterFonts(hWnd);
     TestTextFiles(hWnd);
     TestWrapRandom(hWnd);
+    TestCaretPos(hWnd);
 
     printf("провалов: %d из %d\n", g_failed, g_total);
     UnloadPitchFonts();
