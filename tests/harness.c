@@ -622,6 +622,23 @@ static void TestReplace(HWND hWnd)
     GetWindowTextA(g_hEdit, text, sizeof(text));
     Check(strcmp(text, "tiger tiger dog tiger tiger dog tiger tiger") == 0, "замена на строку, содержащую искомую, не зацикливается");
 
+    {
+        /* «Заменить всё» на 300 мест должно отменяться целиком */
+        static char orig[2000], now[4000];
+        int i, undos = 0;
+        for (i = 0; i < 300; i++) memcpy(orig + i * 4, "ab, ", 4);
+        orig[1200] = 0;
+        SendMessageA(hWnd, WM_COMMAND, IDM_FILE_NEW, 0);
+        SetWindowTextA(g_hEdit, orig);
+        SendMessageA(g_hEdit, EM_EMPTYUNDOBUFFER, 0, 0);
+        strcpy(g_findBuf, "ab"); strcpy(g_replBuf, "xyz");
+        DoReplaceAll(hWnd);
+        while (SendMessageA(g_hEdit, EM_CANUNDO, 0, 0) && undos < 1000) { SendMessageA(g_hEdit, WM_UNDO, 0, 0); undos++; }
+        GetWindowTextA(g_hEdit, now, sizeof(now));
+        printf("     замен 300, шагов отмены %d\n", undos);
+        Check(strcmp(now, orig) == 0, "после 300 замен отмена возвращает всё назад");
+    }
+
     LoadRtf(hWnd, RTF_HEAD "aaa bbb aaa\\par}");
     strcpy(g_findBuf, "aaa"); strcpy(g_replBuf, "x");
     SendMessageA(g_hEdit, EM_SETSEL, 0, 0);

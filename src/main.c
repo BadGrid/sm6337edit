@@ -1951,6 +1951,8 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
 
         /* Без этого RichEdit не даёт набрать больше 32767 знаков */
         SendMessageA(g_hEdit, EM_EXLIMITTEXT, 0, 0x7FFFFFFE);
+        /* по умолчанию отменяется только 100 действий — после «Заменить всё» на сотни мест назад не вернуться */
+        SendMessageA(g_hEdit, EM_SETUNDOLIMIT, 2000, 0);
         ApplyPageWidth();
         /* стартовая настройка (стопы табуляции, шрифт) — не правка: отменять нечего, документ не изменён */
         SendMessageA(g_hEdit, EM_EMPTYUNDOBUFFER, 0, 0);
