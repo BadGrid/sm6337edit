@@ -635,6 +635,30 @@ static void TestPastePlain(HWND hWnd)
     printf("     обычная вставка даёт шрифт: %s %ld\n", FormatAt(0).szFaceName, (long)FormatAt(0).yHeight);
 }
 
+/* «Привести к шрифтам принтера»: печать та же, а на экране — только шрифты принтера. */
+static void TestPrinterFonts(HWND hWnd)
+{
+    static char before[65536];
+    Sm6337Settings s; char *j; int i, foreign = 0;
+    Settings(&s);
+    LoadRtf(hWnd, "{\\rtf1\\ansi\\ansicpg1251\\deff0{\\fonttbl{\\f0 Times New Roman;}{\\f1 Arial;}{\\f2 Terminal;}"
+                  "{\\f3 Small Fonts;}{\\f4 Courier New;}{\\f5 SM6337 Mono 12;}}\\pard\\f0\\fs28 times \\b bold\\b0\\par "
+                  "\\pard\\qc\\f1\\fs36 arial\\par\\pard\\f2\\fs20 term \\f3 small \\f4\\fs28 wide\\fs24  plain\\par\\f5\\fs20 own\\par}");
+    strcpy(before, Job(&s));
+    SendMessageA(hWnd, WM_COMMAND, IDM_FORMAT_PRNFONTS, 0); Pump();
+    j = Job(&s);
+    Check(strcmp(before, j) == 0, "привести шрифты: задание печати не изменилось ни на байт");
+    if (strcmp(before, j)) { DumpFail(before); DumpFail(j); }
+    for (i = 0; i < GetWindowTextLengthA(g_hEdit) - 6; i++) {
+        CHARFORMAT2A c = FormatAt(i);
+        if (strncmp(c.szFaceName, "SM6337 Mono", 11) || c.yHeight != 200) foreign++;
+    }
+    Check(foreign == 0, "на экране остались только шрифты принтера одного кегля");
+    Check((FormatAt(6).dwEffects & CFE_BOLD) != 0, "жирный сохранился");
+    Check(SendMessageA(g_hEdit, EM_GETMODIFY, 0, 0) && SendMessageA(g_hEdit, EM_CANUNDO, 0, 0), "изменение видно и отменяется");
+    Check(UsePrinterFonts() == 0, "повторный вызов ничего не меняет");
+}
+
 static void TestReplace(HWND hWnd)
 {
     char text[256]; CHARRANGE r; CHARFORMAT2A cf;
@@ -728,6 +752,7 @@ int main(void)
     TestEveryday(hWnd);
     TestPreviewPages(hWnd);
     TestPastePlain(hWnd);
+    TestPrinterFonts(hWnd);
 
     printf("провалов: %d из %d\n", g_failed, g_total);
     UnloadPitchFonts();

@@ -586,6 +586,8 @@ static HMENU BuildMenu(void)
     AppendMenuA(hFormat, MF_STRING, IDM_PARA_JUSTIFY, "По &ширине\tCtrl+J");
     AppendMenuA(hFormat, MF_STRING, IDM_PARA_INDENT, "&Увеличить отступ слева");
     AppendMenuA(hFormat, MF_STRING, IDM_PARA_OUTDENT, "У&меньшить отступ слева");
+    AppendMenuA(hFormat, MF_SEPARATOR, 0, NULL);
+    AppendMenuA(hFormat, MF_STRING, IDM_FORMAT_PRNFONTS, "Привести к шрифтам при&нтера");
     AppendMenuA(hMenu, MF_POPUP, (UINT_PTR)hFormat, "Фо&рмат");
 
     HMENU hView = CreatePopupMenu();
@@ -909,6 +911,51 @@ static LONG FindRun(LONG cp, LONG end, CHARFORMAT2A *cf)
         else bad = mid;
     }
     return good;
+}
+
+/* Чужие шрифты (из Word и т.п.) на экране пропорциональные, а печатаются всё равно моноширинным того шага,
+   который даёт PitchCpiFromFormat. Здесь такие куски получают ровно этот моноширинный шрифт: печать не
+   меняется, зато экран совпадает с бумагой. Начертание (жирный и пр.) не трогаем. */
+static int UsePrinterFonts(void)
+{
+    CHARRANGE saved, all;
+    LONG cp, end, len;
+    int changed = 0;
+    SendMessageA(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&saved);
+    g_inSelSync = TRUE;
+    SendMessageA(g_hEdit, WM_SETREDRAW, FALSE, 0);
+    all.cpMin = 0; all.cpMax = -1;
+    SendMessageA(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&all);
+    SendMessageA(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&all);
+    len = all.cpMax; /* вместе с концом последнего абзаца */
+    for (cp = 0; cp < len; cp = end) {
+        CHARFORMAT2A cf;
+        BOOL elite, cond, expanded;
+        const char *face;
+        end = FindRun(cp, len, &cf);
+        if (end <= cp) break;
+        PitchCpiFromFormat(cf.szFaceName, cf.yHeight, &elite, &cond, &expanded);
+        if (expanded && !g_faceWide[0]) continue; /* без своих шрифтов «расширенный» — это кегль, менять нечего */
+        face = expanded ? g_faceWide : cond ? g_faceCond : elite ? g_faceElite : g_faceNormal;
+        if (strcmp(cf.szFaceName, face) == 0 && cf.yHeight == 200) continue;
+        {
+            CHARRANGE r; CHARFORMAT2A set;
+            r.cpMin = cp; r.cpMax = end;
+            SendMessageA(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&r);
+            ZeroMemory(&set, sizeof(set)); set.cbSize = sizeof(set);
+            set.dwMask = CFM_FACE | CFM_SIZE | CFM_CHARSET;
+            set.yHeight = 200; set.bCharSet = RUSSIAN_CHARSET;
+            strcpy(set.szFaceName, face);
+            SendMessageA(g_hEdit, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&set);
+            changed++;
+        }
+    }
+    SendMessageA(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&saved);
+    SendMessageA(g_hEdit, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(g_hEdit, NULL, TRUE);
+    g_inSelSync = FALSE;
+    if (changed) SendMessageA(g_hEdit, EM_SETMODIFY, TRUE, 0);
+    return changed;
 }
 
 /* «Печать выделенного»: BuildPrintJob берёт в задание только знаки с позициями [g_selMin, g_selMax) */
@@ -2281,6 +2328,11 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
             HeapFree(GetProcessHeap(), 0, job);
             return 0;
         }
+        case IDM_FORMAT_PRNFONTS:
+            if (!UsePrinterFonts())
+                MessageBoxA(hWnd, "Весь текст уже набран шрифтами принтера.", "SM6337 Edit", MB_OK | MB_ICONINFORMATION);
+            SetDocTitle(hWnd);
+            return 0;
         case IDM_FILE_PRINTSEL: {
             CHARRANGE sel;
             SendMessageA(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&sel);

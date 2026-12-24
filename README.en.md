@@ -58,7 +58,8 @@ text comes out crisp, as if printed from the printer's own ROM font.
   the printer will produce them — built from the same ESC/P stream that goes to LPT1
 - Find (Ctrl+F, F3 for find next) and replace (Ctrl+H, one by one or all at once), redo (Ctrl+Y)
 - "Paste as plain text" (Ctrl+Shift+V): text from another program gets the printer font instead of a
-  proportional Times that makes the screen differ from the print
+  proportional Times that makes the screen differ from the print. For an opened foreign `.rtf` use
+  "Format -> convert to printer fonts": the print stays the same, and the screen starts matching it
 - Built-in WinHelp help (F1, Help → Contents), 13 topics from formatting to printer troubleshooting
   (Russian); sources in `help/`, compiled `sm6337edit.hlp` in `redist/`
 - Toolbar: tooltips on every button, grayed-out buttons for unavailable actions, pressed buttons for the
