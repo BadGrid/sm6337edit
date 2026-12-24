@@ -340,6 +340,52 @@ static void TestPrinting(HWND hWnd)
     Check(!g_pjob && !Sm6337_PrintBusy(), "после последнего листа печать завершена");
 }
 
+/* Колонка знака на экране (в знаках шрифта 10 cpi от левого края текста).
+   У RichEdit 2.0 (в отличие от 1.0 и 3.0) EM_POSFROMCHAR устроен как у обычного EDIT. */
+static double ScreenCol(int cp)
+{
+    int x0 = (short)LOWORD(SendMessageA(g_hEdit, EM_POSFROMCHAR, 0, 0));
+    int x1 = (short)LOWORD(SendMessageA(g_hEdit, EM_POSFROMCHAR, 1, 0));
+    int x = (short)LOWORD(SendMessageA(g_hEdit, EM_POSFROMCHAR, cp, 0));
+    return (double)(x - x0) / (double)(x1 - x0);
+}
+
+/* Табы: где знак стоит на экране, там он должен стоять и на бумаге. */
+static void TestTabsMatch(HWND hWnd)
+{
+    Sm6337Settings s; char *j;
+    Settings(&s);
+    SendMessageA(hWnd, WM_COMMAND, IDM_FILE_NEW, 0);
+    SetWindowTextA(g_hEdit, "abcdefg\tX\r\nabcdefgh\tY\r\n\t\tZ");
+    SetTabStops();
+    Pump();
+    j = Job(&s);
+    printf("     экран: X в колонке %.1f, Y в %.1f, Z в %.1f\n", ScreenCol(8), ScreenCol(19), ScreenCol(23));
+    Check(strncmp(j, "abcdefg X\nabcdefgh        Y\n                Z", 45) == 0, "печать: стопы через 8 колонок");
+    Check((int)(ScreenCol(8) + 0.5) == 8 && (int)(ScreenCol(19) + 0.5) == 16 && (int)(ScreenCol(23) + 0.5) == 16,
+          "экран: стопы там же, где на печати");
+
+    /* документ, сохранённый прежней версией со стопами через 1152 твипа, выравнивается по-новому */
+    {
+        PARAFORMAT pf; int k;
+        LoadRtf(hWnd, RTF_HEAD "abcdefg\\tab X\\par}");
+        ZeroMemory(&pf, sizeof(pf)); pf.cbSize = sizeof(pf); pf.dwMask = PFM_TABSTOPS; pf.cTabCount = MAX_TAB_STOPS;
+        for (k = 0; k < MAX_TAB_STOPS; k++) pf.rgxTabs[k] = 1152 * (k + 1);
+        SendMessageA(g_hEdit, EM_SETSEL, 0, -1);
+        SendMessageA(g_hEdit, EM_SETPARAFORMAT, 0, (LPARAM)&pf);
+        strcpy(g_curFile, "old.rtf");
+        SaveDocument(hWnd, FALSE);
+        OpenDocumentPath(hWnd, "old.rtf");
+    }
+    j = Job(&s);
+    printf("     после открытия старого документа X в колонке %.1f\n", ScreenCol(8));
+    Check((int)(ScreenCol(8) + 0.5) == 8 && strncmp(j, "abcdefg X", 9) == 0, "старые стопы 1152 заменяются на новые");
+    /* а чужие стопы остаются как есть */
+    LoadRtf(hWnd, RTF_HEAD "\\tx2880 ab\\tab X\\par}");
+    j = Job(&s);
+    Check(strncmp(j, "ab                  X", 21) == 0, "свой стоп из .rtf не трогаем");
+}
+
 static void TestReplace(HWND hWnd)
 {
     char text[256]; CHARRANGE r; CHARFORMAT2A cf;
@@ -410,6 +456,7 @@ int main(void)
     TestRuns(hWnd);
     TestBigDocument(hWnd);
     TestPrinting(hWnd);
+    TestTabsMatch(hWnd);
 
     printf("провалов: %d из %d\n", g_failed, g_total);
     UnloadPitchFonts();

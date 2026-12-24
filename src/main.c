@@ -826,6 +826,22 @@ static void LayoutParagraph(PrCtx *c, const ParaFmt *pf, PCell *cl, int m, BOOL 
     }
 }
 
+/* Стопы табуляции по умолчанию: через 8 знаков. Знак шрифта 10 cpi на экране (10 пт, 0,6 кегля) — 120 твипов,
+   отсюда шаг 960. Раньше стояло 1152 (8 колонок по 0,1 дюйма), и на экране стоп приходился на 9,6 знака
+   при 8 на бумаге — выровненные табами колонки на печати разъезжались. */
+#define SM_TAB_STEP 960
+#define SM_TAB_STEP_OLD 1152
+
+/* Наши ли это стопы (все 32 через step твипов): такие на печати — обычные «через 8 колонок». */
+static BOOL TabsEvery(const PARAFORMAT *pf, LONG step)
+{
+    int i;
+    if (!(pf->dwMask & PFM_TABSTOPS) || pf->cTabCount != MAX_TAB_STOPS) return FALSE;
+    for (i = 0; i < MAX_TAB_STOPS; i++)
+        if (pf->rgxTabs[i] != step * (i + 1)) return FALSE;
+    return TRUE;
+}
+
 /* Формат абзаца, с которого начинается позиция cp (RichEdit считает перевод абзаца одним знаком). */
 static void ReadParaFmt(ParaFmt *pf, int cp, int cols, double startCol)
 {
@@ -846,7 +862,7 @@ static void ReadParaFmt(ParaFmt *pf, int cp, int cols, double startCol)
     pf->rest = (start + off) > 0 ? (start + off) : 0;
     if (pf->first > pf->width - 1.0) pf->first = pf->width - 1.0;
     if (pf->rest > pf->width - 1.0) pf->rest = pf->width - 1.0;
-    if ((p.dwMask & PFM_TABSTOPS) && p.cTabCount > 0) {
+    if ((p.dwMask & PFM_TABSTOPS) && p.cTabCount > 0 && !TabsEvery(&p, SM_TAB_STEP) && !TabsEvery(&p, SM_TAB_STEP_OLD)) {
         for (i = 0; i < p.cTabCount && i < MAX_TAB_STOPS; i++) {
             pf->tabPos[pf->nTabs] = (double)(p.rgxTabs[i] & 0xFFFFFF) / 144.0; /* позиция — младшие 24 бита, тип — биты 24..27 */
             pf->tabType[pf->nTabs] = (int)((p.rgxTabs[i] >> 24) & 0xF);
@@ -1390,9 +1406,9 @@ static BOOL IsTextPath(const char *path)
 }
 
 /* «Имя файла [*] — SM6337 Edit»; «*» — есть несохранённые изменения. */
-/* Стопы табуляции на экране — через 8 колонок пика (0,8 дюйма = 1152 твипа), как при печати (BuildPrintJob).
-   Дефолт RichEdit — полдюйма, и отступы на экране не совпали бы с бумагой. Ставим только абзацам без
-   собственных стопов: у документа со своими (в том числе правым и по центру) они остаются как есть. */
+/* Ставит экранные стопы табуляции там, где их нет (или остались старые, через 1152). Дефолт RichEdit —
+   полдюйма, и отступы на экране не совпали бы с бумагой. Абзацы со своими стопами (в том числе правым
+   и по центру) не трогаем. */
 static void SetTabStops(void)
 {
     int len = GetWindowTextLengthA(g_hEdit);
@@ -1408,12 +1424,12 @@ static void SetTabStops(void)
         SendMessageA(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&r);
         ZeroMemory(&pf, sizeof(pf)); pf.cbSize = sizeof(pf);
         SendMessageA(g_hEdit, EM_GETPARAFORMAT, 0, (LPARAM)&pf);
-        if (!(pf.dwMask & PFM_TABSTOPS) || pf.cTabCount == 0) {
+        if (!(pf.dwMask & PFM_TABSTOPS) || pf.cTabCount == 0 || TabsEvery(&pf, SM_TAB_STEP_OLD)) {
             ZeroMemory(&pf, sizeof(pf));
             pf.cbSize = sizeof(pf);
             pf.dwMask = PFM_TABSTOPS;
             pf.cTabCount = MAX_TAB_STOPS;
-            for (k = 0; k < MAX_TAB_STOPS; k++) pf.rgxTabs[k] = 1152 * (k + 1);
+            for (k = 0; k < MAX_TAB_STOPS; k++) pf.rgxTabs[k] = SM_TAB_STEP * (k + 1);
             SendMessageA(g_hEdit, EM_SETPARAFORMAT, 0, (LPARAM)&pf);
         }
         while (i < len && text[i] != '\r' && text[i] != '\n') { i++; cp++; }
