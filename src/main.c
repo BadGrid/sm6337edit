@@ -557,6 +557,7 @@ static HMENU BuildMenu(void)
     AppendMenuA(hEdit, MF_SEPARATOR, 0, NULL);
     AppendMenuA(hEdit, MF_STRING, IDM_EDIT_FIND, "&Найти...\tCtrl+F");
     AppendMenuA(hEdit, MF_STRING, IDM_EDIT_FINDNEXT, "Найти &далее\tF3");
+    AppendMenuA(hEdit, MF_STRING, IDM_EDIT_REPLACE, "&Заменить...\tCtrl+H");
     AppendMenuA(hMenu, MF_POPUP, (UINT_PTR)hEdit, "&Правка");
 
     HMENU hFormat = CreatePopupMenu();
@@ -1021,7 +1022,10 @@ static UINT g_msgFind;
 static HWND g_hFindDlg;
 static FINDREPLACEA g_fr;
 static char g_findBuf[128] = "";
+static char g_replBuf[128] = "";
+static BOOL g_findIsReplace; /* открытое окно — «Заменить» (а не «Найти») */
 static DWORD g_findFlags = FR_DOWN;
+static BOOL g_inSelSync = FALSE; /* идёт программная смена выделения/формата: режим набора не трогать */
 
 /* Ищет g_findBuf от конца выделения вниз; при промахе — ещё раз с начала. */
 static void DoFindNext(HWND hWnd)
@@ -1045,9 +1049,66 @@ static void DoFindNext(HWND hWnd)
     SendMessageA(g_hEdit, EM_SCROLLCARET, 0, 0);
 }
 
-static void ShowFindDialog(HWND hWnd)
+/* Ищет g_findBuf вниз начиная с позиции from (без перехода в начало). TRUE — найдено, *out — где. */
+static BOOL FindFrom(LONG from, CHARRANGE *out)
 {
-    if (g_hFindDlg) { SetFocus(g_hFindDlg); return; }
+    FINDTEXTEXA ft; ZeroMemory(&ft, sizeof(ft));
+    ft.lpstrText = g_findBuf;
+    ft.chrg.cpMin = from; ft.chrg.cpMax = -1;
+    if ((LONG)SendMessageA(g_hEdit, EM_FINDTEXTEX, FR_DOWN | (g_findFlags & (FR_MATCHCASE | FR_WHOLEWORD)), (LPARAM)&ft) < 0) return FALSE;
+    *out = ft.chrgText;
+    return TRUE;
+}
+
+/* «Заменить»: если выделено именно искомое — заменить его, затем найти следующее. */
+static void DoReplaceOne(HWND hWnd)
+{
+    CHARRANGE sel, hit;
+    if (!g_findBuf[0]) return;
+    SendMessageA(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&sel);
+    if (sel.cpMax > sel.cpMin && FindFrom(sel.cpMin, &hit) && hit.cpMin == sel.cpMin && hit.cpMax == sel.cpMax)
+        SendMessageA(g_hEdit, EM_REPLACESEL, TRUE, (LPARAM)g_replBuf); /* формат берётся у заменяемого */
+    DoFindNext(hWnd);
+}
+
+/* «Заменить всё»: от начала документа до конца, один проход (вставленное повторно не ищется). */
+static void DoReplaceAll(HWND hWnd)
+{
+    CHARRANGE hit, caret;
+    LONG pos = 0;
+    int count = 0;
+    char msg[64], num[12];
+    if (!g_findBuf[0]) return;
+    SendMessageA(g_hEdit, WM_SETREDRAW, FALSE, 0);
+    g_inSelSync = TRUE;
+    while (FindFrom(pos, &hit)) {
+        SendMessageA(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&hit);
+        SendMessageA(g_hEdit, EM_REPLACESEL, TRUE, (LPARAM)g_replBuf);
+        SendMessageA(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&caret);
+        if (caret.cpMax < pos || (caret.cpMax == hit.cpMin && g_replBuf[0])) break; /* замена не вставилась (лимит) */
+        pos = caret.cpMax;
+        count++;
+    }
+    g_inSelSync = FALSE;
+    SendMessageA(g_hEdit, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(g_hEdit, NULL, TRUE);
+    if (count) {
+        UIntToStrA((unsigned long)count, num);
+        strcpy(msg, "Заменено: "); strcat(msg, num); strcat(msg, ".");
+    } else {
+        strcpy(msg, "Текст не найден.");
+    }
+    MessageBoxA(g_hFindDlg ? g_hFindDlg : hWnd, msg, "Замена", MB_OK | MB_ICONINFORMATION);
+}
+
+/* Окно «Найти» или «Заменить» (одновременно открыто одно из двух). */
+static void ShowFindDialog(HWND hWnd, BOOL replace)
+{
+    if (g_hFindDlg) {
+        if (g_findIsReplace == replace) { SetFocus(g_hFindDlg); return; }
+        DestroyWindow(g_hFindDlg);
+        g_hFindDlg = NULL;
+    }
     /* подставить выделенное слово в поле поиска */
     CHARRANGE sel; SendMessageA(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&sel);
     if (sel.cpMax > sel.cpMin && sel.cpMax - sel.cpMin < (LONG)sizeof(g_findBuf)) {
@@ -1059,8 +1120,16 @@ static void ShowFindDialog(HWND hWnd)
     g_fr.hwndOwner = hWnd;
     g_fr.lpstrFindWhat = g_findBuf;
     g_fr.wFindWhatLen = sizeof(g_findBuf);
-    g_fr.Flags = FR_DOWN | FR_HIDEUPDOWN | (g_findFlags & (FR_MATCHCASE | FR_WHOLEWORD));
-    g_hFindDlg = FindTextA(&g_fr);
+    g_findIsReplace = replace;
+    if (replace) {
+        g_fr.lpstrReplaceWith = g_replBuf;
+        g_fr.wReplaceWithLen = sizeof(g_replBuf);
+        g_fr.Flags = g_findFlags & (FR_MATCHCASE | FR_WHOLEWORD);
+        g_hFindDlg = ReplaceTextA(&g_fr);
+    } else {
+        g_fr.Flags = FR_DOWN | FR_HIDEUPDOWN | (g_findFlags & (FR_MATCHCASE | FR_WHOLEWORD));
+        g_hFindDlg = FindTextA(&g_fr);
+    }
 }
 
 /* Держит кнопки тулбара в соответствии с состоянием редактора: серые, когда
@@ -1091,7 +1160,6 @@ static void TbCheck(int id, BOOL on)
    выделение — снова действует режим набора. */
 static struct { BOOL bold, under, strike, sup, sub; const char *face; long height; }
     g_typing = { FALSE, FALSE, FALSE, FALSE, FALSE, NULL, 200 };
-static BOOL g_inSelSync = FALSE;
 static unsigned long g_changeSeq = 0; /* растёт при каждой правке текста (EN_CHANGE) */
 static unsigned long g_syncSeq = 0;   /* значение на момент последней обработки смены выделения */
 
@@ -1649,7 +1717,10 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
         FINDREPLACEA *fr = (FINDREPLACEA *)lParam;
         if (fr->Flags & FR_DIALOGTERM) { g_hFindDlg = NULL; return 0; }
         g_findFlags = fr->Flags & (FR_DOWN | FR_MATCHCASE | FR_WHOLEWORD);
-        if (fr->Flags & FR_FINDNEXT) DoFindNext(hWnd);
+        if (g_findIsReplace) g_findFlags |= FR_DOWN; /* в окне замены направления нет — всегда вниз */
+        if (fr->Flags & FR_REPLACEALL) DoReplaceAll(hWnd);
+        else if (fr->Flags & FR_REPLACE) DoReplaceOne(hWnd);
+        else if (fr->Flags & FR_FINDNEXT) DoFindNext(hWnd);
         return 0;
     }
     switch (msg) {
@@ -1893,10 +1964,13 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
             SendMessageA(g_hEdit, EM_REDO, 0, 0);
             return 0;
         case IDM_EDIT_FIND:
-            ShowFindDialog(hWnd);
+            ShowFindDialog(hWnd, FALSE);
+            return 0;
+        case IDM_EDIT_REPLACE:
+            ShowFindDialog(hWnd, TRUE);
             return 0;
         case IDM_EDIT_FINDNEXT:
-            if (g_findBuf[0]) DoFindNext(hWnd); else ShowFindDialog(hWnd);
+            if (g_findBuf[0]) DoFindNext(hWnd); else ShowFindDialog(hWnd, FALSE);
             return 0;
         case IDM_EDIT_CUT:
             SendMessageA(g_hEdit, WM_CUT, 0, 0);
@@ -2404,6 +2478,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     static ACCEL accels[] = {
         { FCONTROL | FVIRTKEY, 'F', IDM_EDIT_FIND },
         { FVIRTKEY, VK_F3, IDM_EDIT_FINDNEXT },
+        { FCONTROL | FVIRTKEY, 'H', IDM_EDIT_REPLACE },
         { FCONTROL | FVIRTKEY, 'Y', IDM_EDIT_REDO },
         { FCONTROL | FVIRTKEY, 'L', IDM_PARA_LEFT },
         { FCONTROL | FVIRTKEY, 'E', IDM_PARA_CENTER },
