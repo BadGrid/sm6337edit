@@ -59,6 +59,7 @@ text comes out crisp, as if printed from the printer's own ROM font.
   the printer will produce them — built from the same ESC/P stream that goes to LPT1
 - Find (Ctrl+F, F3 for find next) and replace (Ctrl+H, one by one or all at once), redo (Ctrl+Y)
 - Insert today's date (Ctrl+D)
+- Right-click menu: undo, cut, copy, paste, select all, print the selection
 - "Paste as plain text" (Ctrl+Shift+V): text from another program gets the printer font instead of a
   proportional Times that makes the screen differ from the print. For an opened foreign `.rtf` use
   "Format -> convert to printer fonts": the print stays the same, and the screen starts matching it

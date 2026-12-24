@@ -619,6 +619,39 @@ static ACCEL g_accels[] = {
     { FVIRTKEY, VK_F1, IDM_HELP_CONTENTS },
 };
 
+/* Меню по правой кнопке (и клавише «Меню»), как в WordPad. Доступность пунктов выставляется по
+   WM_INITMENUPOPUP так же, как в главном меню. */
+/* byKeyboard: меню вызвано клавишей, а не мышью — показываем у курсора ввода. */
+static void ShowContextMenu(HWND hWnd, BOOL byKeyboard)
+{
+    HMENU m = CreatePopupMenu();
+    POINT pt;
+    AppendMenuA(m, MF_STRING, IDM_EDIT_UNDO, "&Отменить");
+    AppendMenuA(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuA(m, MF_STRING, IDM_EDIT_CUT, "&Вырезать");
+    AppendMenuA(m, MF_STRING, IDM_EDIT_COPY, "&Копировать");
+    AppendMenuA(m, MF_STRING, IDM_EDIT_PASTE, "Вст&авить");
+    AppendMenuA(m, MF_STRING, IDM_EDIT_PASTEPLAIN, "Вставить &без форматирования");
+    AppendMenuA(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuA(m, MF_STRING, IDM_EDIT_SELECTALL, "Выделить вс&ё");
+    AppendMenuA(m, MF_STRING, IDM_FILE_PRINTSEL, "Напечатать в&ыделенное");
+    if (byKeyboard) {
+        CHARRANGE cr;
+        POINTL at = { 0, 0 };
+        RECT rc;
+        SendMessageA(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&cr);
+        SendMessageA(g_hEdit, EM_POSFROMCHAR, (WPARAM)&at, cr.cpMax);
+        GetClientRect(g_hEdit, &rc);
+        pt.x = at.x < 0 || at.x > rc.right ? 0 : at.x;
+        pt.y = at.y < 0 || at.y > rc.bottom ? 0 : at.y + 20;
+        ClientToScreen(g_hEdit, &pt);
+    } else {
+        GetCursorPos(&pt);
+    }
+    TrackPopupMenu(m, TPM_LEFTALIGN | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hWnd, NULL);
+    DestroyMenu(m);
+}
+
 static HMENU BuildMenu(void)
 {
     HMENU hMenu = CreateMenu();
@@ -2197,7 +2230,7 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
             0, toolbarHeight, rc.right, rc.bottom - statusHeight - toolbarHeight,
             hWnd, (HMENU)IDC_EDIT, GetModuleHandleA(NULL), NULL);
 
-        SendMessageA(g_hEdit, EM_SETEVENTMASK, 0, ENM_SELCHANGE | ENM_CHANGE);
+        SendMessageA(g_hEdit, EM_SETEVENTMASK, 0, ENM_SELCHANGE | ENM_CHANGE | ENM_MOUSEEVENTS | ENM_KEYEVENTS);
 
         /* Автоподбор шрифта RichEdit (IMF_AUTOFONT/DUALFONT) при наборе меняет шрифт на «подходящий»
            для языка клавиатуры: поставили «расширенный» шрифт, набрали букву другой раскладки —
@@ -2291,6 +2324,14 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
     }
     case WM_NOTIFY: {
         NMHDR *nh = (NMHDR *)lParam;
+        if (nh->hwndFrom == g_hEdit && nh->code == EN_MSGFILTER) {
+            MSGFILTER *mf = (MSGFILTER *)lParam;
+            if (mf->msg == WM_RBUTTONUP || (mf->msg == WM_KEYDOWN && mf->wParam == VK_APPS)) {
+                ShowContextMenu(hWnd, mf->msg == WM_KEYDOWN);
+                return 1; /* RichEdit это сообщение больше не обрабатывает */
+            }
+            return 0;
+        }
         if (nh->hwndFrom == g_hEdit && nh->code == EN_SELCHANGE) {
             SELCHANGE *sc = (SELCHANGE *)lParam;
             if (sc->chrg.cpMin == sc->chrg.cpMax && !g_inSelSync)
