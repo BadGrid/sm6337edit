@@ -836,6 +836,35 @@ static void TestBlanks(HWND hWnd)
     if (strncmp(j, "                  title", 23)) DumpFail(j);
 }
 
+/* Что меню обещает («... Ctrl+B»), то и должно нажиматься. */
+static void TestShortcuts(HWND hWnd)
+{
+    HMENU bar = BuildMenu();
+    int m, i, bad = 0, checked = 0;
+    (void)hWnd;
+    for (m = 0; m < GetMenuItemCount(bar); m++) {
+        HMENU sub = GetSubMenu(bar, m);
+        for (i = 0; i < GetMenuItemCount(sub); i++) {
+            char text[128] = ""; const char *k; UINT id; int a, found = 0;
+            BYTE mods = FVIRTKEY | FCONTROL; char key;
+            GetMenuStringA(sub, i, text, sizeof(text), MF_BYPOSITION);
+            k = strstr(text, "\tCtrl+");
+            if (!k) continue;
+            k += 6;
+            if (!strncmp(k, "Shift+", 6)) { mods |= FSHIFT; k += 6; }
+            key = *k;
+            if (!(mods & FSHIFT) && strchr("ZXCV", key)) continue; /* это делает сам RichEdit */
+            id = GetMenuItemID(sub, i);
+            for (a = 0; a < (int)(sizeof(g_accels) / sizeof(g_accels[0])); a++)
+                if (g_accels[a].cmd == id && g_accels[a].key == (WORD)key && g_accels[a].fVirt == mods) found = 1;
+            checked++;
+            if (!found) { bad++; printf("     нет клавиши для пункта: %s\n", text); }
+        }
+    }
+    DestroyMenu(bar);
+    Check(checked >= 10 && bad == 0, "у каждой подписи Ctrl+… в меню есть горячая клавиша");
+}
+
 static void TestReplace(HWND hWnd)
 {
     char text[256]; CHARRANGE r; CHARFORMAT2A cf;
@@ -936,6 +965,7 @@ int main(void)
     TestNewResetsTyping(hWnd);
     TestRecent(hWnd);
     TestBlanks(hWnd);
+    TestShortcuts(hWnd);
 
     printf("провалов: %d из %d\n", g_failed, g_total);
     UnloadPitchFonts();

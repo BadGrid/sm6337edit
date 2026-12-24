@@ -592,6 +592,27 @@ static void RunDeathCascade(void)
     }
 }
 
+/* Горячие клавиши. Ctrl+Z/X/C/V обрабатывает сам RichEdit; тест сверяет таблицу с подписями меню. */
+static ACCEL g_accels[] = {
+    { FCONTROL | FVIRTKEY, 'F', IDM_EDIT_FIND },
+    { FVIRTKEY, VK_F3, IDM_EDIT_FINDNEXT },
+    { FCONTROL | FVIRTKEY, 'H', IDM_EDIT_REPLACE },
+    { FCONTROL | FVIRTKEY, 'B', IDM_FORMAT_BOLD },      /* RichEdit сам этих клавиш не знает */
+    { FCONTROL | FVIRTKEY, 'U', IDM_FORMAT_UNDERLINE },
+    { FCONTROL | FVIRTKEY, 'A', IDM_EDIT_SELECTALL },
+    { FCONTROL | FSHIFT | FVIRTKEY, 'V', IDM_EDIT_PASTEPLAIN },
+    { FCONTROL | FVIRTKEY, 'Y', IDM_EDIT_REDO },
+    { FCONTROL | FVIRTKEY, 'L', IDM_PARA_LEFT },
+    { FCONTROL | FVIRTKEY, 'E', IDM_PARA_CENTER },
+    { FCONTROL | FVIRTKEY, 'R', IDM_PARA_RIGHT },
+    { FCONTROL | FVIRTKEY, 'J', IDM_PARA_JUSTIFY },
+    { FCONTROL | FVIRTKEY, 'N', IDM_FILE_NEW },
+    { FCONTROL | FVIRTKEY, 'O', IDM_FILE_OPEN },
+    { FCONTROL | FVIRTKEY, 'S', IDM_FILE_SAVE },
+    { FCONTROL | FVIRTKEY, 'P', IDM_FILE_PRINT },
+    { FVIRTKEY, VK_F1, IDM_HELP_CONTENTS },
+};
+
 static HMENU BuildMenu(void)
 {
     HMENU hMenu = CreateMenu();
@@ -2872,23 +2893,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         if (k > 0) OpenDocumentPath(hWnd, path);
     }
 
-    static ACCEL accels[] = {
-        { FCONTROL | FVIRTKEY, 'F', IDM_EDIT_FIND },
-        { FVIRTKEY, VK_F3, IDM_EDIT_FINDNEXT },
-        { FCONTROL | FVIRTKEY, 'H', IDM_EDIT_REPLACE },
-        { FCONTROL | FSHIFT | FVIRTKEY, 'V', IDM_EDIT_PASTEPLAIN },
-        { FCONTROL | FVIRTKEY, 'Y', IDM_EDIT_REDO },
-        { FCONTROL | FVIRTKEY, 'L', IDM_PARA_LEFT },
-        { FCONTROL | FVIRTKEY, 'E', IDM_PARA_CENTER },
-        { FCONTROL | FVIRTKEY, 'R', IDM_PARA_RIGHT },
-        { FCONTROL | FVIRTKEY, 'J', IDM_PARA_JUSTIFY },
-        { FCONTROL | FVIRTKEY, 'N', IDM_FILE_NEW },
-        { FCONTROL | FVIRTKEY, 'O', IDM_FILE_OPEN },
-        { FCONTROL | FVIRTKEY, 'S', IDM_FILE_SAVE },
-        { FCONTROL | FVIRTKEY, 'P', IDM_FILE_PRINT },
-        { FVIRTKEY, VK_F1, IDM_HELP_CONTENTS },
-    };
-    HACCEL hAccel = CreateAcceleratorTableA(accels, sizeof(accels) / sizeof(accels[0]));
+    HACCEL hAccel = CreateAcceleratorTableA(g_accels, sizeof(g_accels) / sizeof(g_accels[0]));
 
     MSG msg;
     while (GetMessageA(&msg, NULL, 0, 0)) {
