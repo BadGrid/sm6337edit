@@ -10,7 +10,7 @@ mkdir -p "$out" obj
 i686-w64-mingw32-windres -Isrc -I. -O coff src/app.rc -o obj/app_res.o
 i686-w64-mingw32-gcc -D_WIN32_WINNT=0x0400 -DWINVER=0x0400 -mconsole -O1 -Wall \
     -finput-charset=UTF-8 -fexec-charset=CP1251 \
-    tests/harness.c src/printer.c src/preview.c obj/app_res.o -o "$out/harness.exe" \
+    tests/harness.c src/printer.c obj/app_res.o -o "$out/harness.exe" \
     -lcomctl32 -lcomdlg32 -lgdi32 -lshell32
 
 if [ -z "$DISPLAY" ]; then

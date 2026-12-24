@@ -1013,6 +1013,7 @@ static unsigned char *BuildPrintJob(const Sm6337Settings *settings, int *outLine
                     ce->a.dstrike = (cf.dwEffects & CFE_STRIKEOUT) ? 1 : 0;
                     ce->a.idx = (cf.dwEffects & CFE_SUPERSCRIPT) ? 1 : (cf.dwEffects & CFE_SUBSCRIPT) ? 2 : 0;
                     ce->a.elite = el ? 1 : 0; ce->a.cond = co ? 1 : 0; ce->a.expd = ex ? 1 : 0;
+                    if (raw == 0xB0) { ce->ch = 'o'; ce->a.idx = 1; } /* знака градуса в принтере нет — «o» верхним индексом */
                     ce->w = 10.0 / cpi; /* вес знака в «пика-эквиваленте» — cols откалиброван для 10 cpi */
                     m++;
                 }

@@ -96,7 +96,9 @@ static BOOL ParseJob(const unsigned char *job, DWORD len, const Sm6337Settings *
     for (i = 0; i < 256; i++) rev[i] = (unsigned char)i;
     for (i = 32; i < 256; i++) {
         unsigned char out;
-        if (Sm6337_EncodeChar((unsigned char)i, s->codeTable, &out)) rev[out] = (unsigned char)i;
+        /* только коды выше ASCII: «…», «—», «ёлочки» печатаются обычными знаками, и без этой проверки
+           предпросмотр показывал бы вместо всех точек многоточия, вместо дефисов — тире */
+        if (Sm6337_EncodeChar((unsigned char)i, s->codeTable, &out) && out >= 0x80) rev[out] = (unsigned char)i;
     }
 
     g_gl = (Glyph *)HeapAlloc(GetProcessHeap(), 0, (size_t)(len + 1) * sizeof(Glyph));

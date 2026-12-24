@@ -4,6 +4,7 @@
 #define WinMain AppWinMain
 #include "../src/main.c"
 #undef WinMain
+#include "../src/preview.c"
 #include <stdio.h>
 
 static int g_failed, g_total;
@@ -386,6 +387,28 @@ static void TestTabsMatch(HWND hWnd)
     Check(strncmp(j, "ab                  X", 21) == 0, "свой стоп из .rtf не трогаем");
 }
 
+/* Знаки, которых нет в ASCII: что уходит на принтер и что показывает предпросмотр. */
+static void TestSymbols(HWND hWnd)
+{
+    Sm6337Settings s; unsigned char *job; DWORD len = 0; int lines = 0, i, t; char shown[128];
+    static const int tables[2] = { 15, 14 };
+    for (t = 0; t < 2; t++) {
+        Settings(&s); s.codeTable = tables[t];
+        SendMessageA(hWnd, WM_COMMAND, IDM_FILE_NEW, 0);
+        SetWindowTextA(g_hEdit, "\xB9 5 \xB1 1. a-b \x97 \xABq\xBB\x85 36\xB0");
+        job = BuildPrintJob(&s, &lines, &len);
+        Check(memchr(job, 0xFC, len) && memchr(job, 0xFB, len) && !memchr(job, '?', len) && !memchr(job, '#', len),
+              t ? "таблица 14: № и ± своими кодами, без «?» и «#»" : "таблица 15: № и ± своими кодами, без «?» и «#»");
+        ParseJob(job, len, &s);
+        for (i = 0; i < g_glCount && i < (int)sizeof(shown) - 1; i++) shown[i] = (char)g_gl[i].ch;
+        shown[i] = 0;
+        Check(strcmp(shown, "\xB9 5 \xB1 1. a-b - \"q\". 36o") == 0, "предпросмотр показывает то, что напечатается");
+        if (strcmp(shown, "\xB9 5 \xB1 1. a-b - \"q\". 36o")) DumpFail(shown);
+        HeapFree(GetProcessHeap(), 0, job);
+        HeapFree(GetProcessHeap(), 0, g_gl); g_gl = NULL; g_glCount = 0;
+    }
+}
+
 static void TestReplace(HWND hWnd)
 {
     char text[256]; CHARRANGE r; CHARFORMAT2A cf;
@@ -457,6 +480,7 @@ int main(void)
     TestBigDocument(hWnd);
     TestPrinting(hWnd);
     TestTabsMatch(hWnd);
+    TestSymbols(hWnd);
 
     printf("провалов: %d из %d\n", g_failed, g_total);
     UnloadPitchFonts();

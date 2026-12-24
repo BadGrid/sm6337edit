@@ -9,7 +9,7 @@ static unsigned short Cp1251ToUnicode(unsigned char b)
 {
     if (b < 0x80) return b;
     /* Типографские знаки, которых нет в таблицах принтера (см. ниже), заменяем близкими
-       ASCII-знаками, а не «?»: кавычки-ёлочки, длинное и среднее тире, «№», многоточие, маркер. */
+       ASCII-знаками, а не «?»: кавычки-ёлочки, длинное и среднее тире, многоточие, маркер. */
     switch (b) {
     case 0x91: case 0x92: return '\'';            /* ‘ ’ */
     case 0x93: case 0x94: case 0xAB: case 0xBB: return '"'; /* “ ” « » */
@@ -17,7 +17,10 @@ static unsigned short Cp1251ToUnicode(unsigned char b)
     case 0x85: return '.';                        /* … */
     case 0x95: return '*';                        /* • */
     case 0xA0: return ' ';                        /* неразрывный пробел */
-    case 0xB9: return '#';                        /* № */
+    case 0xB9: return 0x2116;                     /* № — есть в обеих таблицах */
+    case 0xB1: return 0x00B1;                     /* ± — тоже */
+    case 0xB7: return '.';                        /* · */
+    case 0xB5: return 'u';                        /* µ */
     case 0xA9: return 'c';                        /* © */
     case 0xAE: return 'R';                        /* ® */
     }
@@ -36,6 +39,8 @@ BOOL Sm6337_EncodeChar(unsigned char cp1251Byte, int codeTable, unsigned char *o
 
     if (ch == 0x0401) { *outByte = 0xF0; return TRUE; } /* Ё */
     if (ch == 0x0451) { *outByte = 0xF1; return TRUE; } /* ё */
+    if (ch == 0x00B1) { *outByte = 0xFB; return TRUE; } /* ± (ряд F одинаков в таблицах 14 и 15, рис.7.8 и 7.9) */
+    if (ch == 0x2116) { *outByte = 0xFC; return TRUE; } /* № */
 
     if (codeTable == 15) {
         /* CP866-совместимая раскладка (рис.7.9) */
