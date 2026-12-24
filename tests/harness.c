@@ -865,6 +865,23 @@ static void TestShortcuts(HWND hWnd)
     Check(checked >= 10 && bad == 0, "у каждой подписи Ctrl+… в меню есть горячая клавиша");
 }
 
+/* «Вид»: панель и строка состояния прячутся, редактор занимает их место. */
+static void TestViewToggles(HWND hWnd)
+{
+    RECT all, e0, e1;
+    GetClientRect(hWnd, &all);
+    GetWindowRect(g_hEdit, &e0);
+    SendMessageA(hWnd, WM_COMMAND, IDM_VIEW_TOOLBAR, 0);
+    SendMessageA(hWnd, WM_COMMAND, IDM_VIEW_STATUSBAR, 0); Pump();
+    GetWindowRect(g_hEdit, &e1);
+    Check(!IsWindowVisible(g_hToolbar) && !IsWindowVisible(g_hStatus) && e1.bottom - e1.top == all.bottom,
+          "«Вид»: без панели и строки состояния редактор во всю высоту");
+    SendMessageA(hWnd, WM_COMMAND, IDM_VIEW_TOOLBAR, 0);
+    SendMessageA(hWnd, WM_COMMAND, IDM_VIEW_STATUSBAR, 0); Pump();
+    GetWindowRect(g_hEdit, &e1);
+    Check(IsWindowVisible(g_hToolbar) && IsWindowVisible(g_hStatus) && e1.top == e0.top && e1.bottom == e0.bottom, "и обратно на место");
+}
+
 static void TestReplace(HWND hWnd)
 {
     char text[256]; CHARRANGE r; CHARFORMAT2A cf;
@@ -966,6 +983,7 @@ int main(void)
     TestRecent(hWnd);
     TestBlanks(hWnd);
     TestShortcuts(hWnd);
+    TestViewToggles(hWnd);
 
     printf("провалов: %d из %d\n", g_failed, g_total);
     UnloadPitchFonts();

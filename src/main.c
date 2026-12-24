@@ -38,6 +38,7 @@ static BOOL g_printFileName = FALSE; /* печатать имя файла по 
 static HWND g_hToolbar;
 static void ResetTyping(void); /* новый или открытый документ начинается с обычного набора */
 static BOOL g_wrapPage = TRUE; /* переносить строки на экране по ширине листа, а не окна */
+static BOOL g_showToolbar = TRUE, g_showStatus = TRUE;
 static BOOL g_inSelSync = FALSE; /* идёт программная смена выделения/формата: режим набора не трогать */
 static char g_iniPath[MAX_PATH] = "";
 static char g_helpPath[MAX_PATH] = ""; /* sm6337edit.hlp рядом с exe */
@@ -129,6 +130,8 @@ static void LoadSettings(void)
     g_landscape = GetPrivateProfileIntA("Settings", "Landscape", 0, g_iniPath) ? TRUE : FALSE;
     g_printFileName = GetPrivateProfileIntA("Settings", "PrintFileName", 0, g_iniPath) ? TRUE : FALSE;
     g_wrapPage = GetPrivateProfileIntA("Settings", "WrapToPage", 1, g_iniPath) ? TRUE : FALSE;
+    g_showToolbar = GetPrivateProfileIntA("Settings", "Toolbar", 1, g_iniPath) ? TRUE : FALSE;
+    g_showStatus = GetPrivateProfileIntA("Settings", "StatusBar", 1, g_iniPath) ? TRUE : FALSE;
 }
 
 /* Пересчёт размера страницы при смене ориентации: ширина и высота A4 — 297 и 210 мм, так что в
@@ -160,6 +163,8 @@ static void SaveSettings(void)
     UIntToStrA((unsigned long)(g_landscape ? 1 : 0), v); WritePrivateProfileStringA("Settings", "Landscape", v, g_iniPath);
     UIntToStrA((unsigned long)(g_printFileName ? 1 : 0), v); WritePrivateProfileStringA("Settings", "PrintFileName", v, g_iniPath);
     UIntToStrA((unsigned long)(g_wrapPage ? 1 : 0), v); WritePrivateProfileStringA("Settings", "WrapToPage", v, g_iniPath);
+    UIntToStrA((unsigned long)(g_showToolbar ? 1 : 0), v); WritePrivateProfileStringA("Settings", "Toolbar", v, g_iniPath);
+    UIntToStrA((unsigned long)(g_showStatus ? 1 : 0), v); WritePrivateProfileStringA("Settings", "StatusBar", v, g_iniPath);
 }
 
 /* n * 0.353мм, без float/sprintf — целыми, в сотых мм. */
@@ -1552,6 +1557,8 @@ static void SyncMenuWithToolbar(HMENU hm)
     };
     UpdateToolbarState();
     CheckMenuItem(hm, IDM_VIEW_WRAPPAGE, MF_BYCOMMAND | (g_wrapPage ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(hm, IDM_VIEW_TOOLBAR, MF_BYCOMMAND | (g_showToolbar ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(hm, IDM_VIEW_STATUSBAR, MF_BYCOMMAND | (g_showStatus ? MF_CHECKED : MF_UNCHECKED));
     for (int i = 0; i < (int)(sizeof(ids) / sizeof(ids[0])); i++) {
         LRESULT st = SendMessageA(g_hToolbar, TB_GETSTATE, ids[i], 0);
         if (st == -1) continue;
@@ -2221,6 +2228,9 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
         SendMessageA(g_hEdit, EM_EMPTYUNDOBUFFER, 0, 0);
         SendMessageA(g_hEdit, EM_SETMODIFY, FALSE, 0);
 
+        if (!g_showToolbar) ShowWindow(g_hToolbar, SW_HIDE);
+        if (!g_showStatus) ShowWindow(g_hStatus, SW_HIDE);
+
         SetFocus(g_hEdit);
         UpdateToolbarState();
         SetTimer(hWnd, TB_TIMER_ID, 200, NULL);
@@ -2268,11 +2278,11 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
         if (g_hToolbar) SendMessageA(g_hToolbar, WM_SIZE, 0, 0);
         RECT rcTB = { 0, 0, 0, 0 };
         if (g_hToolbar) GetWindowRect(g_hToolbar, &rcTB);
-        int toolbarHeight = rcTB.bottom - rcTB.top;
+        int toolbarHeight = g_showToolbar ? rcTB.bottom - rcTB.top : 0;
         if (g_hStatus) SendMessageA(g_hStatus, WM_SIZE, 0, 0);
         RECT rcStatus = { 0, 0, 0, 0 };
         if (g_hStatus) GetWindowRect(g_hStatus, &rcStatus);
-        int statusHeight = rcStatus.bottom - rcStatus.top;
+        int statusHeight = g_showStatus ? rcStatus.bottom - rcStatus.top : 0;
         int w = LOWORD(lParam), h = HIWORD(lParam);
         if (g_hEdit) MoveWindow(g_hEdit, 0, toolbarHeight, w, h - statusHeight - toolbarHeight, TRUE);
         return 0;
@@ -2645,6 +2655,18 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
             else
                 SetDocTitle(hWnd);
             HeapFree(GetProcessHeap(), 0, job);
+            return 0;
+        }
+        case IDM_VIEW_TOOLBAR:
+        case IDM_VIEW_STATUSBAR: {
+            RECT rc;
+            if (LOWORD(wParam) == IDM_VIEW_TOOLBAR) g_showToolbar = !g_showToolbar;
+            else g_showStatus = !g_showStatus;
+            ShowWindow(g_hToolbar, g_showToolbar ? SW_SHOW : SW_HIDE);
+            ShowWindow(g_hStatus, g_showStatus ? SW_SHOW : SW_HIDE);
+            GetClientRect(hWnd, &rc);
+            SendMessageA(hWnd, WM_SIZE, SIZE_RESTORED, MAKELPARAM(rc.right, rc.bottom));
+            SaveSettings();
             return 0;
         }
         case IDM_VIEW_WRAPPAGE:
