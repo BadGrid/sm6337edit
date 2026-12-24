@@ -20,7 +20,7 @@ static void Check(BOOL ok, const char *what)
 /* «Принтер»: всё, что программа записала в LPT1 (run.sh привязывает его к lpt1.out). */
 static unsigned char g_printed[65536];
 static DWORD g_printedLen;
-static int g_sheets, g_boxes;
+static int g_sheets, g_boxes, g_repeat; /* g_repeat — сколько раз ответить «этот лист ещё раз» */
 
 static void CaptureSheet(void)
 {
@@ -42,7 +42,19 @@ static VOID CALLBACK CloseBoxes(HWND h, UINT m, UINT_PTR id, DWORD t)
     if (!box) return;
     g_boxes++;
     CaptureSheet();
-    PostMessageA(box, WM_COMMAND, GetDlgItem(box, IDYES) ? IDYES : IDOK, 0);
+    {
+        char title[128] = "";
+        int answer = GetDlgItem(box, IDYES) ? IDYES : IDOK;
+        GetWindowTextA(box, title, sizeof(title));
+        /* окно между листами: «Да» — следующий; после последнего листа «Да» значило бы повтор */
+        if (strstr(title, "следующий лист")) {
+            BOOL last = GetDlgItem(box, IDCANCEL) == NULL;
+            if (!last) answer = IDYES;
+            else if (g_repeat > 0) { g_repeat--; answer = IDYES; } /* повторить последний лист */
+            else answer = IDNO;
+        }
+        PostMessageA(box, WM_COMMAND, answer, 0);
+    }
 }
 
 static char *Decode(const unsigned char *j, DWORD n)
@@ -339,6 +351,39 @@ static void TestPrinting(HWND hWnd)
     Check(g_sheets == 3, "12 строк по 5 на лист печатаются тремя листами");
     Check(g_printedLen == len && !memcmp(g_printed, whole, len), "листы в сумме — ровно то задание, что и подряд");
     Check(!g_pjob && !Sm6337_PrintBusy(), "после последнего листа печать завершена");
+
+    /* первый лист с жирным «залипшим» до конца — печатаем его дважды */
+    LoadRtf(hWnd, RTF_HEAD "l1\\par l2\\par\\b l3\\par l4\\par l5\\par l6\\par\\b0 l7}");
+    job = BuildPrintJob(&s, &lines, &len);
+    memcpy(whole, job, len);
+    HeapFree(GetProcessHeap(), 0, job);
+    g_printedLen = 0; g_sheets = 0; g_boxes = 0; g_repeat = 1;
+    { FILE *f = fopen("lpt1.out", "wb"); if (f) fclose(f); }
+    SendMessageA(hWnd, WM_COMMAND, IDM_FILE_PRINT, 0);
+    start = GetTickCount();
+    while ((g_pjob || Sm6337_PrintBusy()) && GetTickCount() - start < 20000) { Pump(); Sleep(10); }
+    for (i = 0; i < 30; i++) { Pump(); Sleep(10); }
+    CaptureSheet();
+    {
+        DWORD first = PageEnd(whole, len, 0, 5), second = len - first;
+        const unsigned char *rep = g_printed + len;            /* то, что ушло после обычных двух листов */
+        DWORD repLen = g_printedLen > len ? g_printedLen - len : 0;
+        printf("     с повтором: отправок %d, байт %lu (задание %lu, первый лист %lu, повтор %lu)\n",
+               g_sheets, (unsigned long)g_printedLen, (unsigned long)len, (unsigned long)first, (unsigned long)repLen);
+        Check(g_sheets == 3, "«этот лист ещё раз»: три отправки на два листа");
+        Check(repLen > second && rep[0] == 0x1B && rep[1] == '@' && !memcmp(rep + repLen - second, whole + first, second),
+              "повтор начинается со сброса принтера и кончается тем же вторым листом");
+        {
+            DWORD k; BOOL boldOn = FALSE;
+            for (k = 0; repLen > second && k + 1 < repLen - second; k++) {
+                if (rep[k] == 0x1B && rep[k + 1] == 'E') boldOn = TRUE;
+                if (rep[k] == 0x1B && rep[k + 1] == 'F') boldOn = FALSE;
+                if (rep[k] == 'l' && rep[k - 1] != 0x1B) break; /* текст в повторе перед листом быть не должен */
+            }
+            Check(boldOn && k + 1 >= repLen - second, "перед повтором включён жирный и нет текста первого листа");
+        }
+        Check(!g_pjob && !Sm6337_PrintBusy(), "после повтора печать доходит до конца");
+    }
 }
 
 /* Колонка знака на экране (в знаках шрифта 10 cpi от левого края текста).

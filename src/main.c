@@ -1697,7 +1697,7 @@ static BOOL LoadWindowPlacement(int *x, int *y, int *w, int *h, BOOL *maximized)
    одним куском, дошёл бы до края листа и продолжил печатать по валику. Здесь задание режется на листы
    по числу строк на лист; после каждого листа программа останавливается, чтобы вставить следующий. */
 static unsigned char *g_pjob;
-static DWORD g_pjobLen, g_ppos;
+static DWORD g_pjobLen, g_ppos, g_pstart; /* g_pstart — начало последнего отправленного листа */
 static int g_ppageLines, g_ppage, g_ppages;
 
 /* Сколько байт параметров у ESC-команды: CR/LF среди них нельзя считать концом строки (например,
@@ -1757,34 +1757,73 @@ static int PagedCount(void)
     return n;
 }
 
-static BOOL PagedSendNext(HWND hWnd)
+static BOOL PagedSend(HWND hWnd, const unsigned char *bytes, DWORD len)
 {
-    DWORD end = PagedChunkEnd(g_ppos);
-    g_ppage++;
-    if (!Sm6337_PrintAsync(hWnd, g_pjob + g_ppos, end - g_ppos)) {
+    if (!Sm6337_PrintAsync(hWnd, bytes, len)) {
         MessageBoxA(hWnd, "Не удалось запустить печать листа (занято или не хватило памяти).", "Ошибка печати", MB_OK | MB_ICONERROR);
         PagedStop();
         return FALSE;
     }
-    g_ppos = end;
     SetDocTitle(hWnd);
     return TRUE;
 }
 
-/* Лист ушёл на принтер: спросить про следующий. Вызывается из SM_WM_PRINTDONE. */
+static BOOL PagedSendNext(HWND hWnd)
+{
+    DWORD end = PagedChunkEnd(g_ppos);
+    g_ppage++;
+    g_pstart = g_ppos;
+    g_ppos = end;
+    return PagedSend(hWnd, g_pjob + g_pstart, end - g_pstart);
+}
+
+/* Тот же лист ещё раз (замяло, плохо пропечаталось). Принтер помнит начертание с конца прошлой отправки,
+   поэтому перед листом заново шлём все команды задания от начала (сброс ESC @, настройки, включения и
+   выключения) — без самого текста и переводов строк. */
+static void PagedRepeat(HWND hWnd)
+{
+    unsigned char *b = (unsigned char *)HeapAlloc(GetProcessHeap(), 0, (size_t)g_ppos + 1);
+    DWORD i = 0, n = 0;
+    if (!b) { PagedStop(); return; }
+    while (i < g_pstart) {
+        if (g_pjob[i] == 0x1B && i + 1 < g_pstart) {
+            DWORD k = 2 + (DWORD)EscParamLen(g_pjob[i + 1]);
+            while (k-- && i < g_pstart) b[n++] = g_pjob[i++];
+        } else {
+            if (g_pjob[i] == 0x0F || g_pjob[i] == 0x12) b[n++] = g_pjob[i];
+            i++;
+        }
+    }
+    for (i = g_pstart; i < g_ppos; i++) b[n++] = g_pjob[i];
+    PagedSend(hWnd, b, n);
+    HeapFree(GetProcessHeap(), 0, b);
+}
+
+/* Лист ушёл на принтер: следующий, этот же ещё раз или прекратить. Вызывается из SM_WM_PRINTDONE. */
 static void PagedAfterSheet(HWND hWnd, BOOL ok)
 {
+    char msg[300], a[12], c[12];
+    BOOL last;
+    int r;
     if (!g_pjob) return;
-    if (!ok || g_ppos >= g_pjobLen) { PagedStop(); return; }
-    {
-        char msg[220], a[12], b[12];
-        UIntToStrA((unsigned long)g_ppage, a);
-        UIntToStrA((unsigned long)g_ppages, b);
-        strcpy(msg, "Лист "); strcat(msg, a); strcat(msg, " из "); strcat(msg, b);
-        strcat(msg, " отправлен на принтер. Дождитесь, пока он допечатает, смените лист и нажмите ОК.\nОтмена — не печатать остальное.");
-        if (MessageBoxA(hWnd, msg, "SM6337 Edit — следующий лист", MB_OKCANCEL | MB_ICONINFORMATION) == IDOK) PagedSendNext(hWnd);
+    if (!ok) { PagedStop(); return; }
+    last = g_ppos >= g_pjobLen;
+    UIntToStrA((unsigned long)g_ppage, a);
+    UIntToStrA((unsigned long)g_ppages, c);
+    strcpy(msg, "Лист "); strcat(msg, a); strcat(msg, " из "); strcat(msg, c);
+    strcat(msg, " отправлен на принтер. Дождитесь, пока он допечатает.\n\n");
+    if (last) {
+        strcat(msg, "Это был последний лист. Напечатать его ещё раз (замяло, плохо пропечатался)? Тогда сначала смените лист.");
+        r = MessageBoxA(hWnd, msg, "SM6337 Edit — следующий лист", MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2);
+        if (r == IDYES) PagedRepeat(hWnd);
         else PagedStop();
+        return;
     }
+    strcat(msg, "Смените лист и нажмите:\nДа — печатать следующий;\nНет — этот лист ещё раз (замяло, плохо пропечатался);\nОтмена — не печатать остальное.");
+    r = MessageBoxA(hWnd, msg, "SM6337 Edit — следующий лист", MB_YESNOCANCEL | MB_ICONINFORMATION);
+    if (r == IDYES) PagedSendNext(hWnd);
+    else if (r == IDNO) PagedRepeat(hWnd);
+    else PagedStop();
 }
 
 static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
