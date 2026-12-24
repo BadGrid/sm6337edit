@@ -1,0 +1,295 @@
+/* Проверка редактора на настоящем RichEdit (wine или Windows): подключает main.c целиком, создаёт
+   окно редактора и вызывает его функции напрямую. Запуск — tests/run.sh. Консольная программа:
+   печатает OK/FAIL по каждой проверке и возвращает число провалов. */
+#define WinMain AppWinMain
+#include "../src/main.c"
+#undef WinMain
+#include <stdio.h>
+
+static int g_failed, g_total;
+
+static void Check(BOOL ok, const char *what)
+{
+    g_total++;
+    if (!ok) g_failed++;
+    printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+}
+
+/* Задание печати в читаемом виде: ESC-команды как <X n>, CR LF как перевод строки. */
+/* Окна с итогом («Заменено: N» и т.п.) модальные — закрываем их по таймеру, чтобы проверки не зависали. */
+static VOID CALLBACK CloseBoxes(HWND h, UINT m, UINT_PTR id, DWORD t)
+{
+    HWND box = FindWindowA("#32770", NULL);
+    (void)h; (void)m; (void)id; (void)t;
+    if (box) PostMessageA(box, WM_COMMAND, IDOK, 0);
+}
+
+static char *Decode(const unsigned char *j, DWORD n)
+{
+    static char out[65536];
+    DWORD i; size_t k = 0;
+    for (i = 0; i < n && k < sizeof(out) - 16; i++) {
+        unsigned char c = j[i];
+        if (c == 0x1B && i + 1 < n) {
+            unsigned char op = j[++i];
+            int pl = EscParamLen(op);
+            if (pl && i + 1 < n) k += (size_t)sprintf(out + k, "<%c%d>", op, j[++i]);
+            else k += (size_t)sprintf(out + k, "<%c>", op);
+        } else if (c == 13) continue;
+        else if (c == 10) out[k++] = '\n';
+        else if (c < 32) k += (size_t)sprintf(out + k, "<%02X>", c);
+        else out[k++] = (char)c;
+    }
+    out[k] = 0;
+    return out;
+}
+
+static void Settings(Sm6337Settings *s)
+{
+    ZeroMemory(s, sizeof(*s));
+    s->codeTable = 15; s->avoidFormFeed = TRUE; s->pageMode = SM_PAGEMODE_SOFTWARE;
+    s->cols = 60; s->lines = 70; s->feedLinesAfterPrint = 0;
+}
+
+/* Задание печати текущего документа без шапки (ESC @ и выбор таблицы отрезаны). */
+static char *Job(const Sm6337Settings *s)
+{
+    int lines = 0; DWORD len = 0;
+    unsigned char *job = BuildPrintJob(s, &lines, &len);
+    char *d, *p;
+    if (!job) return "";
+    d = Decode(job, len);
+    HeapFree(GetProcessHeap(), 0, job);
+    p = strstr(d, "<R15>");
+    return p ? p + 5 : d;
+}
+
+static void LoadRtf(HWND hWnd, const char *rtf)
+{
+    FILE *f = fopen("harness.rtf", "wb");
+    fputs(rtf, f);
+    fclose(f);
+    OpenDocumentPath(hWnd, "harness.rtf");
+}
+
+static void Pump(void)
+{
+    MSG m;
+    while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageA(&m); }
+}
+
+static void DumpFail(const char *text) { printf("---- got:\n%s\n----\n", text); }
+
+#define RTF_HEAD "{\\rtf1\\ansi\\ansicpg1251\\deff0{\\fonttbl{\\f0\\fmodern\\fcharset204 SM6337 Mono 10;}{\\f1\\fmodern\\fcharset204 SM6337 Mono 12;}}\\pard\\f0\\fs20 "
+
+static void TestStartup(HWND hWnd)
+{
+    (void)hWnd;
+    Check(!SendMessageA(g_hEdit, EM_CANUNDO, 0, 0), "новый документ: отменять нечего");
+    Check(!SendMessageA(g_hEdit, EM_GETMODIFY, 0, 0), "новый документ: не помечен изменённым");
+    Check((long)SendMessageA(g_hEdit, EM_GETLIMITTEXT, 0, 0) >= 1000000, "лимит текста не меньше миллиона знаков");
+    printf("     (лимит текста: %ld)\n", (long)SendMessageA(g_hEdit, EM_GETLIMITTEXT, 0, 0));
+}
+
+static void TestLayout(HWND hWnd)
+{
+    Sm6337Settings s; char *j;
+    Settings(&s);
+
+    LoadRtf(hWnd, RTF_HEAD "one\\par two\\par three\\par four\\par \\b five\\b0 \\par six\\par}");
+    j = Job(&s);
+    Check(strstr(j, "four\n<E>five") != NULL, "жирный в пятом абзаце попадает на пятый абзац (позиции знаков не сползают)");
+    if (!strstr(j, "four\n<E>five")) DumpFail(j);
+
+    LoadRtf(hWnd, RTF_HEAD "\\qc center\\par\\pard\\qr right\\par\\pard\\ql left\\par}");
+    j = Job(&s);
+    Check(strncmp(j, "                           center\n", 34) == 0, "по центру: 27 пробелов перед словом из 6 при ширине 60");
+    Check(strstr(j, "\n                                                       right\nleft") != NULL, "по правому краю и обратно по левому");
+    if (!strstr(j, "right\nleft")) DumpFail(j);
+
+    LoadRtf(hWnd, RTF_HEAD "\\fi576 first\\line second\\par\\pard\\li576 third\\par}");
+    j = Job(&s);
+    /* RichEdit 2.0 превращает \line в новый абзац с тем же отступом — на экране так же */
+    Check(strstr(j, "    first\n    second\n    third") != NULL, "отступ первой строки и левый отступ (\\line = новый абзац)");
+    if (!strstr(j, "    first\n    second\n    third")) DumpFail(j);
+
+    LoadRtf(hWnd, RTF_HEAD "\\tqr\\tx8640 date\\tab num\\par}");
+    j = Job(&s);
+    Check(strstr(j, "date                                                     num") != NULL, "правый таб из .rtf прижимает номер к 60-й колонке");
+    if (!strstr(j, "date     ")) DumpFail(j);
+
+    LoadRtf(hWnd, RTF_HEAD "ab\\tab cd\\par}");
+    j = Job(&s);
+    Check(strncmp(j, "ab      cd", 10) == 0, "табуляция по умолчанию: до 8-й колонки");
+    if (strncmp(j, "ab      cd", 10)) DumpFail(j);
+
+    s.cols = 20;
+    LoadRtf(hWnd, RTF_HEAD "alpha beta gamma delta epsilon\\par}");
+    j = Job(&s);
+    Check(strncmp(j, "alpha beta gamma\ndelta epsilon", 30) == 0, "перенос по словам");
+    if (strncmp(j, "alpha beta gamma\ndelta", 22)) DumpFail(j);
+}
+
+static void TestJustify(HWND hWnd)
+{
+    PARAFORMAT pf; Sm6337Settings s; char *j;
+    Settings(&s); s.cols = 20;
+    LoadRtf(hWnd, RTF_HEAD "\\qj aa bb cc dd ee ff gg hh ii\\par}");
+    ZeroMemory(&pf, sizeof(pf)); pf.cbSize = sizeof(pf);
+    SendMessageA(g_hEdit, EM_GETPARAFORMAT, 0, (LPARAM)&pf);
+    printf("     (выравнивание после \\qj: %d)\n", (int)pf.wAlignment);
+    j = Job(&s);
+    Check(strncmp(j, "aa bb cc dd ee ff gg\nhh ii", 26) == 0, "по ширине: строка ровно в 20 знаков не растягивается");
+    LoadRtf(hWnd, RTF_HEAD "\\qj aaa bbb ccc ddd eee fff ggg\\par}");
+    j = Job(&s);
+    Check(strncmp(j, "aaa  bbb ccc ddd eee\nfff ggg", 28) == 0, "по ширине: пробелы растянуты, последняя строка — нет");
+    if (strncmp(j, "aaa  bbb ccc ddd eee\nfff ggg", 28)) DumpFail(j);
+    SendMessageA(g_hEdit, EM_SETSEL, 0, -1);
+    ZeroMemory(&pf, sizeof(pf)); pf.cbSize = sizeof(pf);
+    pf.dwMask = PFM_ALIGNMENT; pf.wAlignment = PFA_JUSTIFY;
+    SendMessageA(g_hEdit, EM_SETPARAFORMAT, 0, (LPARAM)&pf);
+    ZeroMemory(&pf, sizeof(pf)); pf.cbSize = sizeof(pf);
+    SendMessageA(g_hEdit, EM_GETPARAFORMAT, 0, (LPARAM)&pf);
+    printf("     (выравнивание после кнопки «по ширине»: %d)\n", (int)pf.wAlignment);
+}
+
+/* Что сохранили, то и открыли: выравнивание, отступы, табы, шаг и начертание переживают .rtf. */
+static void TestRoundTrip(HWND hWnd)
+{
+    static char before[65536];
+    Sm6337Settings s; PARAFORMAT pf; char *j;
+    Settings(&s);
+    LoadRtf(hWnd, RTF_HEAD "\\qc\\b title\\b0\\par\\pard\\tqr\\tx8640\\f1 date\\tab num\\par\\pard\\fi576 body text\\par}");
+    SendMessageA(g_hEdit, EM_SETSEL, (WPARAM)-1, 0);
+    { CHARRANGE r; r.cpMin = r.cpMax = 0; SendMessageA(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&r);
+      ZeroMemory(&pf, sizeof(pf)); pf.cbSize = sizeof(pf); pf.dwMask = PFM_ALIGNMENT; pf.wAlignment = PFA_JUSTIFY;
+      r.cpMin = r.cpMax = 16; SendMessageA(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&r);
+      SendMessageA(g_hEdit, EM_SETPARAFORMAT, 0, (LPARAM)&pf); }
+    strcpy(before, Job(&s));
+    strcpy(g_curFile, "round.rtf");
+    SendMessageA(g_hEdit, EM_SETMODIFY, TRUE, 0);
+    Check(SaveDocument(hWnd, FALSE), "сохранение .rtf");
+    SendMessageA(g_hEdit, WM_SETTEXT, 0, (LPARAM)"");
+    OpenDocumentPath(hWnd, "round.rtf");
+    j = Job(&s);
+    Check(strcmp(before, j) == 0, "после сохранения и открытия печать та же");
+    if (strcmp(before, j)) { DumpFail(before); DumpFail(j); }
+    else printf("     печать:\n%s\n", j);
+    { CHARRANGE r; r.cpMin = r.cpMax = 16; SendMessageA(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&r); }
+    ZeroMemory(&pf, sizeof(pf)); pf.cbSize = sizeof(pf);
+    SendMessageA(g_hEdit, EM_GETPARAFORMAT, 0, (LPARAM)&pf);
+    Check(pf.wAlignment == PFA_JUSTIFY, "«по ширине» сохраняется в .rtf");
+    printf("     (выравнивание после открытия: %d)\n", (int)pf.wAlignment);
+}
+
+static void TestNewAndLimit(HWND hWnd)
+{
+    PARAFORMAT pf; CHARFORMAT2A cf; char code[64]; int i, n;
+    LoadRtf(hWnd, RTF_HEAD "\\qc\\f1\\b centered bold twelve\\par}");
+    Check((long)SendMessageA(g_hEdit, EM_GETLIMITTEXT, 0, 0) >= 1000000, "лимит не сбрасывается открытием файла");
+    SendMessageA(hWnd, WM_COMMAND, IDM_FILE_NEW, 0);
+    Pump();
+    ZeroMemory(&pf, sizeof(pf)); pf.cbSize = sizeof(pf);
+    SendMessageA(g_hEdit, EM_GETPARAFORMAT, 0, (LPARAM)&pf);
+    ZeroMemory(&cf, sizeof(cf)); cf.cbSize = sizeof(cf);
+    SendMessageA(g_hEdit, EM_GETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
+    printf("     после «Создать»: выравнивание %d, шрифт %s, жирный %d, изменён %d, отмена %d\n", (int)pf.wAlignment, cf.szFaceName,
+           (cf.dwEffects & CFE_BOLD) != 0, (int)SendMessageA(g_hEdit, EM_GETMODIFY, 0, 0), (int)SendMessageA(g_hEdit, EM_CANUNDO, 0, 0));
+    Check(pf.wAlignment == PFA_LEFT, "«Создать»: выравнивание по левому краю");
+    Check(strcmp(cf.szFaceName, g_faceNormal) == 0 && !(cf.dwEffects & CFE_BOLD), "«Создать»: обычный шрифт 10, не жирный");
+    Check(!SendMessageA(g_hEdit, EM_GETMODIFY, 0, 0) && !SendMessageA(g_hEdit, EM_CANUNDO, 0, 0), "«Создать»: не изменён, отменять нечего");
+
+    LoadRtf(hWnd, RTF_HEAD "first\\line second\\par}");
+    GetWindowTextA(g_hEdit, code, sizeof(code));
+    n = (int)strlen(code);
+    printf("     текст после \\line:");
+    for (i = 0; i < n; i++) if ((unsigned char)code[i] < 32) printf(" <%02X>", (unsigned char)code[i]); else putchar(code[i]);
+    printf("\n");
+}
+
+static void TestSelectionPrint(HWND hWnd)
+{
+    Sm6337Settings s; CHARRANGE r; char *j;
+    Settings(&s);
+    LoadRtf(hWnd, RTF_HEAD "one\\par two\\par three\\par four\\par}");
+    r.cpMin = 4; r.cpMax = 13; /* "two", конец абзаца, "three" */
+    SendMessageA(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&r);
+    g_selMin = r.cpMin; g_selMax = r.cpMax; g_printSel = TRUE;
+    j = Job(&s);
+    g_printSel = FALSE;
+    Check(strncmp(j, "two\nthree", 9) == 0 && !strstr(j, "one") && !strstr(j, "four"), "печать выделенного: только выделенные абзацы");
+    if (strncmp(j, "two\nthree", 9)) DumpFail(j);
+}
+
+static void TestReplace(HWND hWnd)
+{
+    char text[256]; CHARRANGE r; CHARFORMAT2A cf;
+    LoadRtf(hWnd, RTF_HEAD "cat dog \\b cat\\b0  dog cat\\par}");
+    strcpy(g_findBuf, "cat"); strcpy(g_replBuf, "tiger"); g_findFlags = FR_DOWN;
+    DoReplaceAll(hWnd);
+    GetWindowTextA(g_hEdit, text, sizeof(text));
+    Check(strcmp(text, "tiger dog tiger dog tiger") == 0, "заменить всё");
+    if (strcmp(text, "tiger dog tiger dog tiger")) DumpFail(text);
+    r.cpMin = 10; r.cpMax = 15;
+    SendMessageA(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&r);
+    ZeroMemory(&cf, sizeof(cf)); cf.cbSize = sizeof(cf);
+    SendMessageA(g_hEdit, EM_GETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
+    Check((cf.dwEffects & CFE_BOLD) != 0, "замена сохраняет жирный у заменяемого слова");
+
+    strcpy(g_findBuf, "tiger"); strcpy(g_replBuf, "tiger tiger");
+    DoReplaceAll(hWnd);
+    GetWindowTextA(g_hEdit, text, sizeof(text));
+    Check(strcmp(text, "tiger tiger dog tiger tiger dog tiger tiger") == 0, "замена на строку, содержащую искомую, не зацикливается");
+
+    LoadRtf(hWnd, RTF_HEAD "aaa bbb aaa\\par}");
+    strcpy(g_findBuf, "aaa"); strcpy(g_replBuf, "x");
+    SendMessageA(g_hEdit, EM_SETSEL, 0, 0);
+    DoReplaceOne(hWnd); /* первое нажатие только находит */
+    DoReplaceOne(hWnd); /* второе заменяет найденное и встаёт на следующее */
+    GetWindowTextA(g_hEdit, text, sizeof(text));
+    SendMessageA(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&r);
+    Check(strcmp(text, "x bbb aaa") == 0 && r.cpMin == 6 && r.cpMax == 9, "«Заменить» по одному");
+    if (strcmp(text, "x bbb aaa")) DumpFail(text);
+}
+
+int main(void)
+{
+    char dir[MAX_PATH] = "";
+    HINSTANCE hInst = GetModuleHandleA(NULL);
+    INITCOMMONCONTROLSEX icc;
+    WNDCLASSA wc;
+    HWND hWnd;
+    char dll[MAX_PATH];
+
+    PrepareResourceDir(hInst, dir);
+    LoadPitchFonts(dir);
+    GetCurrentDirectoryA(MAX_PATH, g_iniPath);
+    strcat(g_iniPath, "\\harness.ini");
+    LoadSettings();
+    strcpy(dll, dir); strcat(dll, "riched20.dll");
+    g_hRichEdit = LoadLibraryA(dll);
+    if (!g_hRichEdit) { printf("FAIL riched20.dll не загрузился\n"); return 1; }
+
+    icc.dwSize = sizeof(icc); icc.dwICC = ICC_BAR_CLASSES;
+    InitCommonControlsEx(&icc);
+    ZeroMemory(&wc, sizeof(wc));
+    wc.lpfnWndProc = WndProc; wc.hInstance = hInst; wc.lpszClassName = "SM6337EditWndClass";
+    RegisterClassA(&wc);
+    hWnd = CreateWindowA("SM6337EditWndClass", "harness", WS_OVERLAPPEDWINDOW, 0, 0, 800, 600, NULL, BuildMenu(), hInst, NULL);
+    ShowWindow(hWnd, SW_SHOWNORMAL);
+    Pump();
+    SetTimer(NULL, 0, 100, CloseBoxes);
+    setvbuf(stdout, NULL, _IONBF, 0);
+
+    TestStartup(hWnd);
+    TestLayout(hWnd);
+    TestJustify(hWnd);
+    TestRoundTrip(hWnd);
+    TestNewAndLimit(hWnd);
+    TestSelectionPrint(hWnd);
+    TestReplace(hWnd);
+
+    printf("провалов: %d из %d\n", g_failed, g_total);
+    UnloadPitchFonts();
+    return g_failed;
+}
