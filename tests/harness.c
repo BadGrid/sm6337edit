@@ -882,6 +882,48 @@ static void TestViewToggles(HWND hWnd)
     Check(IsWindowVisible(g_hToolbar) && IsWindowVisible(g_hStatus) && e1.top == e0.top && e1.bottom == e0.bottom, "и обратно на место");
 }
 
+/* Кнопки формата на выделенном: что шлётся принтеру после первого и второго нажатия. */
+static void TestFormatButtons(HWND hWnd)
+{
+    static const struct { int cmd; const char *on; const char *name; BOOL toggles; } t[] = {
+        { IDM_FORMAT_BOLD, "<E>word<F>", "жирный", TRUE },
+        { IDM_FORMAT_UNDERLINE, "<-1>word<-0>", "подчёркнутый", TRUE },
+        { IDM_FORMAT_DOUBLESTRIKE, "<G>word<H>", "двойная печать", TRUE },
+        { IDM_FORMAT_EXPANDED, "<W1>word<W0>", "расширенный", TRUE },
+        { IDM_FORMAT_SUPERSCRIPT, "<S0>word<T>", "верхний индекс", TRUE },
+        { IDM_FORMAT_SUBSCRIPT, "<S1>word<T>", "нижний индекс", TRUE },
+        { IDM_FORMAT_PITCH12, "<M>word<P>", "шаг 12", FALSE },
+        { IDM_FORMAT_PITCH17, "<0F>word<12>", "шаг 17", FALSE },
+    };
+    Sm6337Settings s; CHARRANGE r; int i;
+    Settings(&s);
+    for (i = 0; i < (int)(sizeof(t) / sizeof(t[0])); i++) {
+        char want[64], label[96], *j; BOOL on, off = TRUE;
+        SendMessageA(g_hEdit, EM_SETMODIFY, FALSE, 0);
+        SendMessageA(hWnd, WM_COMMAND, IDM_FILE_NEW, 0); Pump();
+        SetWindowTextA(g_hEdit, "a word b"); Pump();
+        r.cpMin = 2; r.cpMax = 6; SendMessageA(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&r); Pump();
+        SendMessageA(hWnd, WM_COMMAND, t[i].cmd, 0); Pump();
+        sprintf(want, "a %s b", t[i].on);
+        j = Job(&s);
+        on = strncmp(j, want, strlen(want)) == 0;
+        if (!on) DumpFail(j);
+        if (t[i].toggles) {
+            SendMessageA(hWnd, WM_COMMAND, t[i].cmd, 0); Pump();
+            j = Job(&s);
+            off = strncmp(j, "a word b", 8) == 0;
+            if (!off) DumpFail(j);
+        } else {
+            SendMessageA(hWnd, WM_COMMAND, IDM_FORMAT_PITCH10, 0); Pump();
+            j = Job(&s);
+            off = strncmp(j, "a word b", 8) == 0;
+            if (!off) DumpFail(j);
+        }
+        sprintf(label, "кнопка «%s»: включает и выключает", t[i].name);
+        Check(on && off, label);
+    }
+}
+
 static void TestReplace(HWND hWnd)
 {
     char text[256]; CHARRANGE r; CHARFORMAT2A cf;
@@ -984,6 +1026,7 @@ int main(void)
     TestBlanks(hWnd);
     TestShortcuts(hWnd);
     TestViewToggles(hWnd);
+    TestFormatButtons(hWnd);
 
     printf("провалов: %d из %d\n", g_failed, g_total);
     UnloadPitchFonts();
