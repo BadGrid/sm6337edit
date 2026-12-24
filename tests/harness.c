@@ -860,6 +860,9 @@ static void TestBinary(HWND hWnd)
     Check(!OpenDocumentPath(hWnd, "w.doc") && g_boxes == 1, "двоичный файл не открывается, есть сообщение");
     GetWindowTextA(g_hEdit, buf, sizeof(buf));
     Check(!strcmp(buf, "keep") && strstr(g_curFile, "t.txt"), "прежний документ остаётся на месте");
+    WriteBytes("dos.txt", "old\x1A\0\0\0", 7);
+    g_boxes = 0;
+    Check(OpenDocumentPath(hWnd, "dos.txt") && g_boxes == 0, "DOS-текст с нулями в хвосте открывается");
 }
 
 /* UTF-8 со знаками вне CP1251: открывается, но с предупреждением; обычный UTF-8 — молча. */

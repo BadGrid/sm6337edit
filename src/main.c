@@ -1827,15 +1827,19 @@ static char *DecodeUnicodeText(HANDLE hFile, LONG *outLen, BOOL *lossy)
 }
 
 /* Двоичный файл (.doc из Word, картинка, программа): в тексте нулевых байтов не бывает. Исключение —
-   UTF-16 с меткой FF FE. */
+   UTF-16 с меткой FF FE и старые DOS-тексты, добитые нулями в хвосте: за ними уже ничего нет. */
 static BOOL LooksBinary(HANDLE hFile)
 {
     unsigned char buf[4096];
     DWORD got = 0, i;
+    BOOL zero = FALSE;
     ReadFile(hFile, buf, sizeof(buf), &got, NULL);
     SetFilePointer(hFile, 0, NULL, FILE_BEGIN);
     if (got >= 2 && buf[0] == 0xFF && buf[1] == 0xFE) return FALSE;
-    for (i = 0; i < got; i++) if (buf[i] == 0) return TRUE;
+    for (i = 0; i < got; i++) {
+        if (buf[i] == 0) zero = TRUE;
+        else if (zero && buf[i] != 0x1A) return TRUE; /* после нуля идут данные */
+    }
     return FALSE;
 }
 
