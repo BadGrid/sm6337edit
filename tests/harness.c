@@ -832,6 +832,20 @@ static void TestShutdown(HWND hWnd)
     SendMessageA(g_hEdit, EM_SETMODIFY, FALSE, 0);
 }
 
+/* Word-овский .doc и прочее двоичное не открывается, документ на экране не трогается. */
+static void TestBinary(HWND hWnd)
+{
+    char buf[32];
+    WriteBytes("t.txt", "keep", 4);
+    WriteBytes("w.doc", "\xD0\xCF\x11\xE0\0\0\0\0junk", 12);
+    SendMessageA(g_hEdit, EM_SETMODIFY, FALSE, 0);
+    OpenDocumentPath(hWnd, "t.txt");
+    g_boxes = 0;
+    Check(!OpenDocumentPath(hWnd, "w.doc") && g_boxes == 1, "двоичный файл не открывается, есть сообщение");
+    GetWindowTextA(g_hEdit, buf, sizeof(buf));
+    Check(!strcmp(buf, "keep") && strstr(g_curFile, "t.txt"), "прежний документ остаётся на месте");
+}
+
 /* Бланки: подчёркнутые пробелы в конце строки и подчёркнутый таб должны печататься чертой. */
 static void TestBlanks(HWND hWnd)
 {
@@ -1056,6 +1070,7 @@ int main(void)
     TestRecent(hWnd);
     TestBlanks(hWnd);
     TestShutdown(hWnd);
+    TestBinary(hWnd);
     TestShortcuts(hWnd);
     TestViewToggles(hWnd);
     TestFormatButtons(hWnd);

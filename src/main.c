@@ -1816,6 +1816,19 @@ static char *DecodeUnicodeText(HANDLE hFile, LONG *outLen)
     return out;
 }
 
+/* Двоичный файл (.doc из Word, картинка, программа): в тексте нулевых байтов не бывает. Исключение —
+   UTF-16 с меткой FF FE. */
+static BOOL LooksBinary(HANDLE hFile)
+{
+    unsigned char buf[4096];
+    DWORD got = 0, i;
+    ReadFile(hFile, buf, sizeof(buf), &got, NULL);
+    SetFilePointer(hFile, 0, NULL, FILE_BEGIN);
+    if (got >= 2 && buf[0] == 0xFF && buf[1] == 0xFE) return FALSE;
+    for (i = 0; i < got; i++) if (buf[i] == 0) return TRUE;
+    return FALSE;
+}
+
 /* Текст из памяти для EM_STREAMIN */
 typedef struct { const char *p; LONG left; } MemText;
 static DWORD CALLBACK StreamInFromMemory(DWORD_PTR dwCookie, LPBYTE pbBuff, LONG cb, LONG *pcb)
@@ -1850,6 +1863,13 @@ static BOOL OpenDocumentPath(HWND hWnd, const char *name)
     ReadFile(hFile, head, 5, &got, NULL);
     SetFilePointer(hFile, 0, NULL, FILE_BEGIN);
     rtf = (got >= 5 && memcmp(head, "{\\rtf", 5) == 0);
+    if (!rtf && LooksBinary(hFile)) {
+        /* открыть такое как текст — увидеть кашу, а после Ctrl+S ещё и испортить файл */
+        CloseHandle(hFile);
+        MessageBoxA(hWnd, "Это не текстовый файл (например, .doc из Word). SM6337 Edit открывает .rtf и .txt.",
+                    "SM6337 Edit", MB_OK | MB_ICONWARNING);
+        return FALSE;
+    }
     ZeroMemory(&es, sizeof(es));
     es.dwCookie = (DWORD_PTR)hFile;
     es.pfnCallback = StreamInFromFile;
