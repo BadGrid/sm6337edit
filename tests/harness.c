@@ -857,6 +857,37 @@ static void TestLossy(HWND hWnd)
     Check(OpenDocumentPath(hWnd, "u2.txt") && g_boxes == 1, "знаки вне кодировки — предупреждение о потере");
 }
 
+/* «Создать» и открытие .txt после жирного центрованного документа начинают с чистого листа. */
+static void TestInherit(HWND hWnd)
+{
+    int pass;
+    for (pass = 0; pass < 2; pass++) {
+        CHARFORMAT2A cf; PARAFORMAT pf; CHARRANGE all = { 0, -1 }, end = { 100000, 100000 };
+        LoadRtf(hWnd, RTF_HEAD "\\qc\\li720\\b\\ul\\f1\\fs20 Bold\\par}");
+        SendMessageA(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&end);
+        SendMessageA(g_hEdit, EM_SETMODIFY, FALSE, 0);
+        if (pass == 0) {
+            SendMessageA(hWnd, WM_COMMAND, IDM_FILE_NEW, 0);
+            SendMessageA(g_hEdit, EM_REPLACESEL, TRUE, (LPARAM)"new");
+        } else {
+            WriteBytes("plain2.txt", "one\r\ntwo", 8);
+            OpenDocumentPath(hWnd, "plain2.txt");
+        }
+        SendMessageA(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&all);
+        ZeroMemory(&cf, sizeof(cf)); cf.cbSize = sizeof(cf);
+        SendMessageA(g_hEdit, EM_GETCHARFORMAT, 1, (LPARAM)&cf);
+        ZeroMemory(&pf, sizeof(pf)); pf.cbSize = sizeof(pf);
+        SendMessageA(g_hEdit, EM_GETPARAFORMAT, 0, (LPARAM)&pf);
+        printf("     шрифт %s, эффекты %lx, выравнивание %d, отступ %ld\n", cf.szFaceName,
+               (unsigned long)cf.dwEffects, (int)pf.wAlignment, (long)pf.dxStartIndent);
+        Check(!(cf.dwEffects & (CFE_BOLD | CFE_UNDERLINE)) && !strcmp(cf.szFaceName, "SM6337 Mono 10") &&
+              pf.wAlignment == PFA_LEFT && pf.dxStartIndent == 0,
+              pass ? "открытый .txt не наследует оформление прежнего документа"
+                   : "новый документ не наследует оформление прежнего");
+        SendMessageA(g_hEdit, EM_SETMODIFY, FALSE, 0);
+    }
+}
+
 /* Бланки: подчёркнутые пробелы в конце строки и подчёркнутый таб должны печататься чертой. */
 static void TestBlanks(HWND hWnd)
 {
@@ -1083,6 +1114,7 @@ int main(void)
     TestShutdown(hWnd);
     TestBinary(hWnd);
     TestLossy(hWnd);
+    TestInherit(hWnd);
     TestShortcuts(hWnd);
     TestViewToggles(hWnd);
     TestFormatButtons(hWnd);
