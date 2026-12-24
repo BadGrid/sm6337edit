@@ -846,6 +846,17 @@ static void TestBinary(HWND hWnd)
     Check(!strcmp(buf, "keep") && strstr(g_curFile, "t.txt"), "прежний документ остаётся на месте");
 }
 
+/* UTF-8 со знаками вне CP1251: открывается, но с предупреждением; обычный UTF-8 — молча. */
+static void TestLossy(HWND hWnd)
+{
+    WriteBytes("u.txt", "\xD0\xB4\xD0\xB0", 4);
+    SendMessageA(g_hEdit, EM_SETMODIFY, FALSE, 0);
+    g_boxes = 0;
+    Check(OpenDocumentPath(hWnd, "u.txt") && g_boxes == 0, "русский UTF-8 открывается без вопросов");
+    WriteBytes("u2.txt", "\xD0\xB4 \xE2\x98\xBA", 6);
+    Check(OpenDocumentPath(hWnd, "u2.txt") && g_boxes == 1, "знаки вне кодировки — предупреждение о потере");
+}
+
 /* Бланки: подчёркнутые пробелы в конце строки и подчёркнутый таб должны печататься чертой. */
 static void TestBlanks(HWND hWnd)
 {
@@ -1071,6 +1082,7 @@ int main(void)
     TestBlanks(hWnd);
     TestShutdown(hWnd);
     TestBinary(hWnd);
+    TestLossy(hWnd);
     TestShortcuts(hWnd);
     TestViewToggles(hWnd);
     TestFormatButtons(hWnd);

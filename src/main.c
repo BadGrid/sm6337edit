@@ -1779,7 +1779,7 @@ static BOOL LooksUtf8(const unsigned char *p, DWORD n)
 
 /* .txt с современного компьютера обычно в UTF-8 (блокнот так пишет по умолчанию) или в UTF-16. Для такого
    файла возвращает текст в CP1251 (освобождать HeapFree), для обычного ANSI — NULL. */
-static char *DecodeUnicodeText(HANDLE hFile, LONG *outLen)
+static char *DecodeUnicodeText(HANDLE hFile, LONG *outLen, BOOL *lossy)
 {
     DWORD size = GetFileSize(hFile, NULL), got = 0;
     unsigned char *raw;
@@ -1809,6 +1809,15 @@ static char *DecodeUnicodeText(HANDLE hFile, LONG *outLen)
         if (out) {
             WideCharToMultiByte(CP_ACP, 0, w, wn, out, an, NULL, NULL);
             *outLen = an;
+            {   /* были ли потери: знак вне кодировки Windows заменяет на «?» или на похожий, причём
+                   второе — молча. Проверяем обратным переводом. */
+                WCHAR *back = (WCHAR *)HeapAlloc(GetProcessHeap(), 0, (size_t)(wn + 1) * sizeof(WCHAR));
+                if (back) {
+                    *lossy = MultiByteToWideChar(CP_ACP, 0, out, an, back, wn) != wn ||
+                             memcmp(back, w, (size_t)wn * sizeof(WCHAR)) != 0;
+                    HeapFree(GetProcessHeap(), 0, back);
+                }
+            }
         }
         HeapFree(GetProcessHeap(), 0, w);
     }
@@ -1855,6 +1864,7 @@ static BOOL OpenDocumentPath(HWND hWnd, const char *name)
     BOOL rtf;
     EDITSTREAM es;
     char *decoded = NULL;
+    BOOL lossy = FALSE;
     MemText mem;
     if (hFile == INVALID_HANDLE_VALUE) {
         MessageBoxA(hWnd, "Не удалось открыть файл.", "Ошибка", MB_OK | MB_ICONERROR);
@@ -1873,7 +1883,7 @@ static BOOL OpenDocumentPath(HWND hWnd, const char *name)
     ZeroMemory(&es, sizeof(es));
     es.dwCookie = (DWORD_PTR)hFile;
     es.pfnCallback = StreamInFromFile;
-    if (!rtf) decoded = DecodeUnicodeText(hFile, &mem.left);
+    if (!rtf) decoded = DecodeUnicodeText(hFile, &mem.left, &lossy);
     if (decoded) {
         mem.p = decoded;
         es.dwCookie = (DWORD_PTR)&mem;
@@ -1896,6 +1906,9 @@ static BOOL OpenDocumentPath(HWND hWnd, const char *name)
     SendMessageA(g_hEdit, EM_SETMODIFY, FALSE, 0);
     SendMessageA(g_hEdit, EM_EMPTYUNDOBUFFER, 0, 0);
     SetDocTitle(hWnd);
+    if (lossy)
+        MessageBoxA(hWnd, "В файле есть знаки, которых нет в русской кодировке Windows: они заменены на «?» или на похожие.\n"
+                          "Если сохранить под тем же именем, исходные знаки пропадут.", "SM6337 Edit", MB_OK | MB_ICONWARNING);
     return TRUE;
 }
 
