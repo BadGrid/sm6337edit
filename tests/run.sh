@@ -28,7 +28,7 @@ prefix="${WINEPREFIX:-$PWD/wineprefix}"
 # env -i: посторонние переменные окружения (контейнеры CI) могут ронять wine при запуске
 run() {
     env -i PATH=/usr/bin:/bin HOME="$HOME" DISPLAY="$DISPLAY" LANG=ru_RU.UTF-8 LC_ALL=ru_RU.UTF-8 \
-        WINEPREFIX="$prefix" WINEDEBUG=-all WINEDLLOVERRIDES="riched20,riched32=n" timeout 300 "$WINE" "$@"
+        WINEPREFIX="$prefix" WINEDEBUG=-all WINEDLLOVERRIDES="riched20,riched32=n" timeout 150 "$WINE" "$@"
 }
 [ -d "$prefix/dosdevices" ] || run wineboot -i >wineboot.log 2>&1
 # «принтер»: LPT1 внутри wine — обычный файл lpt1.out, тест читает из него то, что ушло бы на СМ6337.

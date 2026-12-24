@@ -40,6 +40,19 @@ static VOID CALLBACK CloseBoxes(HWND h, UINT m, UINT_PTR id, DWORD t)
     HWND box = FindWindowA("#32770", NULL);
     (void)h; (void)m; (void)id; (void)t;
     if (!box) return;
+    {   /* окно не закрылось за пару секунд (например, диалог выбора файла) — отменяем, чтобы тесты не висли */
+        static HWND last; static int stuck;
+        stuck = (box == last) ? stuck + 1 : 0;
+        last = box;
+        if (stuck > 20) {
+            char t_[128] = "";
+            GetWindowTextA(box, t_, sizeof(t_));
+            printf("FAIL зависло окно «%s»\n", t_);
+            g_failed++;
+            PostMessageA(box, WM_COMMAND, IDCANCEL, 0);
+            return;
+        }
+    }
     g_boxes++;
     CaptureSheet();
     {
@@ -602,6 +615,26 @@ static void TestPreviewPages(HWND hWnd)
     Check(bad == 0, "предпросмотр делит на листы так же, как печать (интервалы 0..36)");
 }
 
+/* Вставка только текста: чужой шрифт из буфера не приезжает. */
+static void TestPastePlain(HWND hWnd)
+{
+    char buf[128]; CHARRANGE r;
+    LoadRtf(hWnd, "{\\rtf1\\ansi\\ansicpg1251\\deff0{\\fonttbl{\\f0 Times New Roman;}}\\pard\\f0\\fs36\\b word\\par}");
+    r.cpMin = 0; r.cpMax = 4; SendMessageA(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&r);
+    SendMessageA(g_hEdit, WM_COPY, 0, 0);
+    SendMessageA(g_hEdit, EM_SETMODIFY, FALSE, 0);
+    SendMessageA(hWnd, WM_COMMAND, IDM_FILE_NEW, 0); Pump();
+    SendMessageA(hWnd, WM_COMMAND, IDM_EDIT_PASTEPLAIN, 0); Pump();
+    GetWindowTextA(g_hEdit, buf, sizeof(buf));
+    Check(strncmp(buf, "word", 4) == 0, "вставка без форматирования вставляет текст");
+    Check(strcmp(FormatAt(0).szFaceName, g_faceNormal) == 0 && !(FormatAt(0).dwEffects & CFE_BOLD) && FormatAt(0).yHeight == 200,
+          "вставленный текст — обычным шрифтом набора, не Times 18 жирным");
+    SendMessageA(g_hEdit, EM_SETMODIFY, FALSE, 0);
+    SendMessageA(hWnd, WM_COMMAND, IDM_FILE_NEW, 0); Pump();
+    SendMessageA(g_hEdit, WM_PASTE, 0, 0); Pump();
+    printf("     обычная вставка даёт шрифт: %s %ld\n", FormatAt(0).szFaceName, (long)FormatAt(0).yHeight);
+}
+
 static void TestReplace(HWND hWnd)
 {
     char text[256]; CHARRANGE r; CHARFORMAT2A cf;
@@ -694,6 +727,7 @@ int main(void)
     TestPageWidth(hWnd);
     TestEveryday(hWnd);
     TestPreviewPages(hWnd);
+    TestPastePlain(hWnd);
 
     printf("провалов: %d из %d\n", g_failed, g_total);
     UnloadPitchFonts();

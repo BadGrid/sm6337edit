@@ -556,6 +556,7 @@ static HMENU BuildMenu(void)
     AppendMenuA(hEdit, MF_STRING, IDM_EDIT_CUT, "&Вырезать\tCtrl+X");
     AppendMenuA(hEdit, MF_STRING, IDM_EDIT_COPY, "&Копировать\tCtrl+C");
     AppendMenuA(hEdit, MF_STRING, IDM_EDIT_PASTE, "&Вставить\tCtrl+V");
+    AppendMenuA(hEdit, MF_STRING, IDM_EDIT_PASTEPLAIN, "Вставить &без форматирования\tCtrl+Shift+V");
     AppendMenuA(hEdit, MF_SEPARATOR, 0, NULL);
     AppendMenuA(hEdit, MF_STRING, IDM_EDIT_SELECTALL, "Выделить &всё\tCtrl+A");
     AppendMenuA(hEdit, MF_SEPARATOR, 0, NULL);
@@ -2088,6 +2089,10 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
         case IDM_EDIT_REDO:
             SendMessageA(g_hEdit, EM_REDO, 0, 0);
             return 0;
+        case IDM_EDIT_PASTEPLAIN:
+            /* только текст: он получает текущий формат набора, а не чужие пропорциональные шрифты */
+            SendMessageA(g_hEdit, EM_PASTESPECIAL, CF_TEXT, 0);
+            return 0;
         case IDM_EDIT_FIND:
             ShowFindDialog(hWnd, FALSE);
             return 0;
@@ -2610,6 +2615,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         { FCONTROL | FVIRTKEY, 'F', IDM_EDIT_FIND },
         { FVIRTKEY, VK_F3, IDM_EDIT_FINDNEXT },
         { FCONTROL | FVIRTKEY, 'H', IDM_EDIT_REPLACE },
+        { FCONTROL | FSHIFT | FVIRTKEY, 'V', IDM_EDIT_PASTEPLAIN },
         { FCONTROL | FVIRTKEY, 'Y', IDM_EDIT_REDO },
         { FCONTROL | FVIRTKEY, 'L', IDM_PARA_LEFT },
         { FCONTROL | FVIRTKEY, 'E', IDM_PARA_CENTER },

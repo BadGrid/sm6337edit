@@ -22,6 +22,7 @@
 #define IDM_EDIT_FIND       207
 #define IDM_EDIT_FINDNEXT   208
 #define IDM_EDIT_REPLACE    209
+#define IDM_EDIT_PASTEPLAIN 210
 
 #define IDM_FORMAT_FONT     301
 #define IDM_FORMAT_BOLD     302
