@@ -452,6 +452,87 @@ static void TestPageWidth(HWND hWnd)
     g_wrapPage = TRUE; g_cols = 82; ApplyPageWidth();
 }
 
+/* Набор с клавиатуры: по знаку, как WM_CHAR от настоящих клавиш. */
+static void Type(const char *t)
+{
+    while (*t) { SendMessageA(g_hEdit, WM_CHAR, (unsigned char)*t++, 1); Pump(); }
+}
+
+static CHARFORMAT2A FormatAt(int cp)
+{
+    CHARFORMAT2A cf; CHARRANGE keep;
+    SendMessageA(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&keep);
+    GetRangeFormat(cp, cp + 1, &cf);
+    SendMessageA(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&keep); /* проверка не должна менять выделение */
+    Pump();
+    return cf;
+}
+
+/* Поиск по кириллице, «режим набора», сохранение поверх файла, открытие .txt. */
+static void TestEveryday(HWND hWnd)
+{
+    CHARRANGE hit, r; char buf[256]; Sm6337Settings s; char *j; int i;
+
+    SendMessageA(hWnd, WM_COMMAND, IDM_FILE_NEW, 0);
+    SetWindowTextA(g_hEdit, "ПРИКАЗ о зачислении. Приказываю. приказ");
+    g_findFlags = FR_DOWN; strcpy(g_findBuf, "приказ");
+    Check(FindFrom(0, &hit) && hit.cpMin == 0, "поиск по кириллице без учёта регистра находит «ПРИКАЗ»");
+    g_findFlags = FR_DOWN | FR_MATCHCASE;
+    Check(FindFrom(0, &hit) && hit.cpMin == 33, "с учётом регистра — только строчный");
+    g_findFlags = FR_DOWN | FR_WHOLEWORD;
+    Check(FindFrom(1, &hit) && hit.cpMin == 33, "слово целиком по кириллице не берёт «Приказываю»");
+    g_findFlags = FR_DOWN;
+
+    SendMessageA(hWnd, WM_COMMAND, IDM_FILE_NEW, 0);
+    Pump();
+    SendMessageA(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&(CHARRANGE){0, 0});
+    Type("ab ");
+    SendMessageA(hWnd, WM_COMMAND, IDM_FORMAT_BOLD, 0); Pump();
+    Type("cd ");
+    SendMessageA(hWnd, WM_COMMAND, IDM_FORMAT_BOLD, 0); Pump();
+    SendMessageA(hWnd, WM_COMMAND, IDM_FORMAT_PITCH17, 0); Pump();
+    Type("ef ");
+    SendMessageA(hWnd, WM_COMMAND, IDM_FORMAT_PITCH10, 0); Pump();
+    Type("жз");
+    GetWindowTextA(g_hEdit, buf, sizeof(buf));
+    Check(strcmp(buf, "ab cd ef жз") == 0, "набранный текст на месте, кириллица тоже");
+    if (strcmp(buf, "ab cd ef жз")) DumpFail(buf);
+    Check(!(FormatAt(0).dwEffects & CFE_BOLD) && (FormatAt(3).dwEffects & CFE_BOLD) && !(FormatAt(6).dwEffects & CFE_BOLD),
+          "жирный включается и выключается для нового текста");
+    Check(strcmp(FormatAt(6).szFaceName, g_faceCond) == 0 && strcmp(FormatAt(9).szFaceName, g_faceNormal) == 0 &&
+          strcmp(FormatAt(10).szFaceName, g_faceNormal) == 0, "шаг 17 и обратно 10; кириллица не меняет шрифт сама");
+    Check(SendMessageA(g_hEdit, EM_GETMODIFY, 0, 0) != 0, "после набора документ помечен изменённым");
+
+    /* режим набора держится, когда курсор уходит в другое место */
+    SendMessageA(hWnd, WM_COMMAND, IDM_FORMAT_UNDERLINE, 0); Pump();
+    r.cpMin = r.cpMax = 1; SendMessageA(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&r); Pump();
+    Type("X");
+    Check((FormatAt(1).dwEffects & CFE_UNDERLINE) != 0, "подчёркивание сохраняется после перехода курсора");
+    SendMessageA(hWnd, WM_COMMAND, IDM_FORMAT_UNDERLINE, 0); Pump();
+
+    /* сохранить, изменить, сохранить поверх, открыть */
+    strcpy(g_curFile, "again.rtf");
+    Check(SaveDocument(hWnd, FALSE), "первое сохранение");
+    r.cpMin = r.cpMax = 0; SendMessageA(g_hEdit, EM_EXSETSEL, 0, (LPARAM)&r); Pump();
+    Type("Z");
+    Check(SaveDocument(hWnd, FALSE), "сохранение поверх существующего файла");
+    SendMessageA(hWnd, WM_COMMAND, IDM_FILE_NEW, 0);
+    OpenDocumentPath(hWnd, "again.rtf");
+    GetWindowTextA(g_hEdit, buf, sizeof(buf));
+    Check(strncmp(buf, "ZaXb cd ef жз", 13) == 0, "открывается то, что сохранили вторым разом");
+    if (strncmp(buf, "ZaXb cd ef жз", 13)) DumpFail(buf);
+
+    /* обычный текст в CP1251 */
+    { FILE *f = fopen("plain.txt", "wb"); fputs("Первая строка\r\n\tс табом\r\n\r\nпоследняя", f); fclose(f); }
+    OpenDocumentPath(hWnd, "plain.txt");
+    Settings(&s);
+    j = Job(&s);
+    for (i = 0; j[i]; i++) if ((unsigned char)j[i] >= 0x80) j[i] = '#';
+    Check(strcmp(FormatAt(0).szFaceName, g_faceNormal) == 0, ".txt открывается обычным шрифтом 10");
+    Check(strncmp(j, "###### ######\n        # #####\n\n#########", 40) == 0, ".txt: строки, табуляция и пустая строка на месте");
+    if (strncmp(j, "###### ######\n        # #####\n\n#########", 40)) DumpFail(j);
+}
+
 static void TestReplace(HWND hWnd)
 {
     char text[256]; CHARRANGE r; CHARFORMAT2A cf;
@@ -525,6 +606,7 @@ int main(void)
     TestTabsMatch(hWnd);
     TestSymbols(hWnd);
     TestPageWidth(hWnd);
+    TestEveryday(hWnd);
 
     printf("провалов: %d из %d\n", g_failed, g_total);
     UnloadPitchFonts();
