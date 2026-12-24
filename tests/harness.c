@@ -16,12 +16,32 @@ static void Check(BOOL ok, const char *what)
 }
 
 /* Задание печати в читаемом виде: ESC-команды как <X n>, CR LF как перевод строки. */
-/* Окна с итогом («Заменено: N» и т.п.) модальные — закрываем их по таймеру, чтобы проверки не зависали. */
+/* «Принтер»: всё, что программа записала в LPT1 (run.sh привязывает его к lpt1.out). */
+static unsigned char g_printed[65536];
+static DWORD g_printedLen;
+static int g_sheets, g_boxes;
+
+static void CaptureSheet(void)
+{
+    FILE *f = fopen("lpt1.out", "rb");
+    size_t n;
+    if (!f) return;
+    n = fread(g_printed + g_printedLen, 1, sizeof(g_printed) - g_printedLen, f);
+    fclose(f);
+    if (n) { g_printedLen += (DWORD)n; g_sheets++; }
+    f = fopen("lpt1.out", "wb"); /* следующий лист пишется с начала файла */
+    if (f) fclose(f);
+}
+
+/* Модальные окна («Заменено: N», «по листам?», «смените лист») закрываем по таймеру согласием. */
 static VOID CALLBACK CloseBoxes(HWND h, UINT m, UINT_PTR id, DWORD t)
 {
     HWND box = FindWindowA("#32770", NULL);
     (void)h; (void)m; (void)id; (void)t;
-    if (box) PostMessageA(box, WM_COMMAND, IDOK, 0);
+    if (!box) return;
+    g_boxes++;
+    CaptureSheet();
+    PostMessageA(box, WM_COMMAND, GetDlgItem(box, IDYES) ? IDYES : IDOK, 0);
 }
 
 static char *Decode(const unsigned char *j, DWORD n)
@@ -293,6 +313,33 @@ static void TestRuns(HWND hWnd)
     Check(bad == 0, "формат кусками совпадает с посимвольным (30 случайных текстов)");
 }
 
+/* Команда «Печать» целиком: поток, вопрос «по листам», паузы на смену листа, байты в LPT1. */
+static void TestPrinting(HWND hWnd)
+{
+    static unsigned char whole[65536];
+    Sm6337Settings s; unsigned char *job; DWORD len = 0, start; int lines = 0, i;
+    g_cols = 40; g_lines = 5; g_leftMargin = 13; g_lineSpacing = 0; g_feedLinesAfterPrint = 2;
+    g_pageMode = SM_PAGEMODE_SOFTWARE; g_avoidFormFeed = TRUE; g_printFileName = FALSE; g_codeTable = 15;
+    Settings(&s);
+    s.cols = 40; s.lines = 5; s.leftMargin = 13; s.feedLinesAfterPrint = 2;
+    LoadRtf(hWnd, RTF_HEAD "l1\\par l2\\par l3\\par l4\\par l5\\par l6\\par l7\\par l8\\par l9\\par l10\\par l11\\par l12}");
+    job = BuildPrintJob(&s, &lines, &len);
+    memcpy(whole, job, len);
+    HeapFree(GetProcessHeap(), 0, job);
+
+    g_printedLen = 0; g_sheets = 0; g_boxes = 0;
+    { FILE *f = fopen("lpt1.out", "wb"); if (f) fclose(f); }
+    SendMessageA(hWnd, WM_COMMAND, IDM_FILE_PRINT, 0);
+    start = GetTickCount();
+    while ((g_pjob || Sm6337_PrintBusy()) && GetTickCount() - start < 20000) { Pump(); Sleep(10); }
+    for (i = 0; i < 30; i++) { Pump(); Sleep(10); }
+    CaptureSheet();
+    printf("     строк %d, листов %d, окон %d, байт %lu из %lu\n", lines, g_sheets, g_boxes, (unsigned long)g_printedLen, (unsigned long)len);
+    Check(g_sheets == 3, "12 строк по 5 на лист печатаются тремя листами");
+    Check(g_printedLen == len && !memcmp(g_printed, whole, len), "листы в сумме — ровно то задание, что и подряд");
+    Check(!g_pjob && !Sm6337_PrintBusy(), "после последнего листа печать завершена");
+}
+
 static void TestReplace(HWND hWnd)
 {
     char text[256]; CHARRANGE r; CHARFORMAT2A cf;
@@ -362,6 +409,7 @@ int main(void)
     TestReplace(hWnd);
     TestRuns(hWnd);
     TestBigDocument(hWnd);
+    TestPrinting(hWnd);
 
     printf("провалов: %d из %d\n", g_failed, g_total);
     UnloadPitchFonts();

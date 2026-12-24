@@ -23,11 +23,22 @@ fi
 WINE=$(command -v wine64 || echo /usr/lib/wine/wine64)
 [ -x "$WINE" ] || WINE=$(command -v wine)
 
-# env -i: посторонние переменные окружения (контейнеры CI) могут ронять wine при запуске
 cd "$out"
+prefix="${WINEPREFIX:-$PWD/wineprefix}"
+# env -i: посторонние переменные окружения (контейнеры CI) могут ронять wine при запуске
+run() {
+    env -i PATH=/usr/bin:/bin HOME="$HOME" DISPLAY="$DISPLAY" LANG=ru_RU.UTF-8 LC_ALL=ru_RU.UTF-8 \
+        WINEPREFIX="$prefix" WINEDEBUG=-all WINEDLLOVERRIDES="riched20,riched32=n" timeout 300 "$WINE" "$@"
+}
+[ -d "$prefix/dosdevices" ] || run wineboot -i >wineboot.log 2>&1
+# «принтер»: LPT1 внутри wine — обычный файл lpt1.out, тест читает из него то, что ушло бы на СМ6337.
+# Прежнюю привязку (если префикс чужой) возвращаем после прогона.
+old_lpt=$(readlink "$prefix/dosdevices/lpt1" || true)
+: >lpt1.out
+ln -sfn "$PWD/lpt1.out" "$prefix/dosdevices/lpt1"
 rc=0
-env -i PATH=/usr/bin:/bin HOME="$HOME" DISPLAY="$DISPLAY" LANG=ru_RU.UTF-8 LC_ALL=ru_RU.UTF-8 \
-    WINEPREFIX="${WINEPREFIX:-$PWD/wineprefix}" WINEDEBUG=-all WINEDLLOVERRIDES="riched20,riched32=n" \
-    timeout 300 "$WINE" harness.exe >result.txt 2>wine.log || rc=$?
+run harness.exe >result.txt 2>wine.log || rc=$?
+rm -f "$prefix/dosdevices/lpt1"
+[ -z "$old_lpt" ] || ln -sfn "$old_lpt" "$prefix/dosdevices/lpt1"
 iconv -f cp1251 -t utf-8 result.txt
 exit $rc
