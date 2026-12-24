@@ -659,6 +659,44 @@ static void TestPrinterFonts(HWND hWnd)
     Check(UsePrinterFonts() == 0, "повторный вызов ничего не меняет");
 }
 
+static void WriteBytes(const char *name, const void *data, size_t n)
+{
+    FILE *f = fopen(name, "wb"); fwrite(data, 1, n, f); fclose(f);
+}
+
+/* .txt с современного компьютера: UTF-8 с меткой и без, UTF-16, переводы строк LF. */
+static void TestTextFiles(HWND hWnd)
+{
+    static const char want[] = "Привет, мир\r\nвторая — строка";
+    static const char utf8[] = "\xEF\xBB\xBF\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82, \xD0\xBC\xD0\xB8\xD1\x80\r\n"
+                               "\xD0\xB2\xD1\x82\xD0\xBE\xD1\x80\xD0\xB0\xD1\x8F \xE2\x80\x94 \xD1\x81\xD1\x82\xD1\x80\xD0\xBE\xD0\xBA\xD0\xB0";
+    char got[256]; unsigned short w[64]; int i, n;
+    struct { const char *name; const void *data; size_t len; const char *what; } cases[4];
+    static char lf[] = "Привет, мир\nвторая — строка";
+    cases[0].name = "u8bom.txt"; cases[0].data = utf8; cases[0].len = sizeof(utf8) - 1; cases[0].what = "UTF-8 с меткой";
+    cases[1].name = "u8.txt"; cases[1].data = utf8 + 3; cases[1].len = sizeof(utf8) - 4; cases[1].what = "UTF-8 без метки";
+    w[0] = 0xFEFF;
+    n = MultiByteToWideChar(1251, 0, want, -1, (LPWSTR)(w + 1), 60);
+    cases[2].name = "u16.txt"; cases[2].data = w; cases[2].len = (size_t)n * 2; cases[2].what = "UTF-16 («Юникод» из блокнота)";
+    cases[3].name = "lf.txt"; cases[3].data = lf; cases[3].len = strlen(lf); cases[3].what = "CP1251 с переводами строк LF";
+    for (i = 0; i < 4; i++) {
+        char label[96];
+        WriteBytes(cases[i].name, cases[i].data, cases[i].len);
+        SendMessageA(g_hEdit, EM_SETMODIFY, FALSE, 0);
+        OpenDocumentPath(hWnd, cases[i].name);
+        GetWindowTextA(g_hEdit, got, sizeof(got));
+        sprintf(label, "открытие: %s", cases[i].what);
+        Check(strcmp(got, want) == 0, label);
+        if (strcmp(got, want)) DumpFail(got);
+    }
+    /* и сохранение обратно в .txt: CP1251, CR LF */
+    strcpy(g_curFile, "out.txt");
+    SaveDocument(hWnd, FALSE);
+    { FILE *f = fopen("out.txt", "rb"); n = (int)fread(got, 1, sizeof(got) - 1, f); got[n] = 0; fclose(f); }
+    Check(strncmp(got, want, strlen(want)) == 0, "сохранение в .txt: CP1251 и CR LF");
+    if (strncmp(got, want, strlen(want))) DumpFail(got);
+}
+
 static void TestReplace(HWND hWnd)
 {
     char text[256]; CHARRANGE r; CHARFORMAT2A cf;
@@ -753,6 +791,7 @@ int main(void)
     TestPreviewPages(hWnd);
     TestPastePlain(hWnd);
     TestPrinterFonts(hWnd);
+    TestTextFiles(hWnd);
 
     printf("провалов: %d из %d\n", g_failed, g_total);
     UnloadPitchFonts();

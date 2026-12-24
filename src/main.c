@@ -1583,6 +1583,77 @@ static BOOL AskSaveChanges(HWND hWnd)
 }
 
 /* Открыть файл: RTF (по заголовку «{\rtf») или обычный текст. */
+/* Есть ли в тексте многобайтные знаки UTF-8 и нет ли ничего, что в UTF-8 невозможно. Русский текст в
+   CP1251 эту проверку не проходит: две буквы подряд дают байт, который не может идти за первым. */
+static BOOL LooksUtf8(const unsigned char *p, DWORD n)
+{
+    DWORD i = 0; BOOL multi = FALSE;
+    while (i < n) {
+        unsigned char c = p[i++];
+        int more;
+        if (c < 0x80) continue;
+        if (c >= 0xC2 && c <= 0xDF) more = 1;
+        else if (c >= 0xE0 && c <= 0xEF) more = 2;
+        else if (c >= 0xF0 && c <= 0xF4) more = 3;
+        else return FALSE;
+        while (more--)
+            if (i >= n || (p[i++] & 0xC0) != 0x80) return FALSE;
+        multi = TRUE;
+    }
+    return multi;
+}
+
+/* .txt с современного компьютера обычно в UTF-8 (блокнот так пишет по умолчанию) или в UTF-16. Для такого
+   файла возвращает текст в CP1251 (освобождать HeapFree), для обычного ANSI — NULL. */
+static char *DecodeUnicodeText(HANDLE hFile, LONG *outLen)
+{
+    DWORD size = GetFileSize(hFile, NULL), got = 0;
+    unsigned char *raw;
+    WCHAR *w = NULL;
+    char *out = NULL;
+    int wn = 0, skip = 0;
+    if (size == 0xFFFFFFFF || size < 2 || size > 8 * 1024 * 1024) return NULL;
+    raw = (unsigned char *)HeapAlloc(GetProcessHeap(), 0, size);
+    if (!raw) return NULL;
+    ReadFile(hFile, raw, size, &got, NULL);
+    SetFilePointer(hFile, 0, NULL, FILE_BEGIN);
+    if (got >= 2 && raw[0] == 0xFF && raw[1] == 0xFE) {
+        wn = (int)((got - 2) / 2);
+        w = (WCHAR *)HeapAlloc(GetProcessHeap(), 0, (size_t)(wn + 1) * sizeof(WCHAR));
+        if (w) memcpy(w, raw + 2, (size_t)wn * sizeof(WCHAR));
+    } else {
+        if (got >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF) skip = 3;
+        if (skip || LooksUtf8(raw, got)) {
+            wn = MultiByteToWideChar(CP_UTF8, 0, (const char *)raw + skip, (int)got - skip, NULL, 0);
+            w = (WCHAR *)HeapAlloc(GetProcessHeap(), 0, (size_t)(wn + 1) * sizeof(WCHAR));
+            if (w) MultiByteToWideChar(CP_UTF8, 0, (const char *)raw + skip, (int)got - skip, w, wn);
+        }
+    }
+    if (w) {
+        int an = WideCharToMultiByte(CP_ACP, 0, w, wn, NULL, 0, NULL, NULL);
+        out = (char *)HeapAlloc(GetProcessHeap(), 0, (size_t)an + 1);
+        if (out) {
+            WideCharToMultiByte(CP_ACP, 0, w, wn, out, an, NULL, NULL);
+            *outLen = an;
+        }
+        HeapFree(GetProcessHeap(), 0, w);
+    }
+    HeapFree(GetProcessHeap(), 0, raw);
+    return out;
+}
+
+/* Текст из памяти для EM_STREAMIN */
+typedef struct { const char *p; LONG left; } MemText;
+static DWORD CALLBACK StreamInFromMemory(DWORD_PTR dwCookie, LPBYTE pbBuff, LONG cb, LONG *pcb)
+{
+    MemText *m = (MemText *)dwCookie;
+    LONG n = m->left < cb ? m->left : cb;
+    memcpy(pbBuff, m->p, (size_t)n);
+    m->p += n; m->left -= n;
+    *pcb = n;
+    return 0;
+}
+
 static BOOL OpenDocumentPath(HWND hWnd, const char *path)
 {
     HANDLE hFile = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -1590,6 +1661,8 @@ static BOOL OpenDocumentPath(HWND hWnd, const char *path)
     DWORD got = 0;
     BOOL rtf;
     EDITSTREAM es;
+    char *decoded = NULL;
+    MemText mem;
     if (hFile == INVALID_HANDLE_VALUE) {
         MessageBoxA(hWnd, "Не удалось открыть файл.", "Ошибка", MB_OK | MB_ICONERROR);
         return FALSE;
@@ -1600,8 +1673,15 @@ static BOOL OpenDocumentPath(HWND hWnd, const char *path)
     ZeroMemory(&es, sizeof(es));
     es.dwCookie = (DWORD_PTR)hFile;
     es.pfnCallback = StreamInFromFile;
+    if (!rtf) decoded = DecodeUnicodeText(hFile, &mem.left);
+    if (decoded) {
+        mem.p = decoded;
+        es.dwCookie = (DWORD_PTR)&mem;
+        es.pfnCallback = StreamInFromMemory;
+    }
     SendMessageA(g_hEdit, EM_STREAMIN, rtf ? SF_RTF : SF_TEXT, (LPARAM)&es);
     CloseHandle(hFile);
+    if (decoded) HeapFree(GetProcessHeap(), 0, decoded);
     if (es.dwError) {
         MessageBoxA(hWnd, "Не удалось прочитать файл.", "Ошибка", MB_OK | MB_ICONERROR);
         return FALSE;
