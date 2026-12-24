@@ -592,6 +592,22 @@ static void TestEveryday(HWND hWnd)
 }
 
 /* Листы в предпросмотре те же, что при печати по листам, при любом интервале строк. */
+/* Строка ровно во все 82 колонки помещается на A4 — предупреждения «за краем листа» быть не должно. */
+static void TestPreviewWidth(void)
+{
+    static unsigned char job[256];
+    Sm6337Settings s;
+    Settings(&s); s.cols = 82;
+    memset(job, 'x', sizeof(job));
+    ParseJob(job, 82, &s);
+    Check(g_contentW <= g_paperW, "предпросмотр: 82 колонки не считаются вылезшими за лист");
+    HeapFree(GetProcessHeap(), 0, g_gl); g_gl = NULL; g_glCount = 0;
+    s.cols = 120;
+    ParseJob(job, 120, &s);
+    Check(g_contentW > g_paperW, "предпросмотр: 120 колонок — за краем листа");
+    HeapFree(GetProcessHeap(), 0, g_gl); g_gl = NULL; g_glCount = 0;
+}
+
 static void TestPreviewPages(HWND hWnd)
 {
     static unsigned char job[4096];
@@ -1148,6 +1164,7 @@ int main(void)
     TestPageWidth(hWnd);
     TestEveryday(hWnd);
     TestPreviewPages(hWnd);
+    TestPreviewWidth();
     TestPastePlain(hWnd);
     TestPrinterFonts(hWnd);
     TestTextFiles(hWnd);

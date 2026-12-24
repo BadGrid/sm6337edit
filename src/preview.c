@@ -189,7 +189,7 @@ static BOOL ParseJob(const unsigned char *job, DWORD len, const Sm6337Settings *
         if (g->x + cell > maxRight) maxRight = g->x + cell;
     }
     g_contentW = PV_PAPER_W;
-    if (maxRight + 6.0f > g_contentW) g_contentW = maxRight + 6.0f; /* строка шире листа: показать, насколько */
+    if (maxRight > g_contentW + 0.5f) g_contentW = maxRight + 6.0f; /* строка шире листа: показать, насколько */
     /* листов — по последнему напечатанному знаку: «пустые строки после печати» и текст ровно в лист
        не дают лишнего пустого листа (печать по листам его тоже не печатает) */
     g_pages = g_glCount ? g_gl[g_glCount - 1].page + 1 : 1;
