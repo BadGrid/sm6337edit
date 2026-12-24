@@ -12,6 +12,8 @@
 #define IDM_FILE_EXIT       107
 #define IDM_FILE_PRINTPREVIEW 108
 #define IDM_FILE_PRINTSEL   109
+#define IDM_FILE_RECENT     110 /* 110..113 — последние файлы */
+#define IDM_FILE_RECENTSEP  114
 
 #define IDM_EDIT_UNDO       201
 #define IDM_EDIT_CUT        202

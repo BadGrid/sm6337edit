@@ -48,8 +48,68 @@ static BOOL g_dlgLandscape; /* ориентация, которой сейчас
 static BOOL g_runawayResult;
 static HWND g_hRunawayNo;
 
+/* Последние открытые и сохранённые файлы, свежие первыми ([Recent] в sm6337.ini), как в WordPad. */
+#define RECENT_MAX 4
+static char g_recent[RECENT_MAX][MAX_PATH];
+
+static void SaveRecent(void)
+{
+    char key[2] = "1"; int i;
+    for (i = 0; i < RECENT_MAX; i++, key[0]++)
+        WritePrivateProfileStringA("Recent", key, g_recent[i][0] ? g_recent[i] : NULL, g_iniPath);
+}
+
+static void LoadRecent(void)
+{
+    char key[2] = "1"; int i;
+    for (i = 0; i < RECENT_MAX; i++, key[0]++)
+        GetPrivateProfileStringA("Recent", key, "", g_recent[i], MAX_PATH, g_iniPath);
+}
+
+static void ForgetRecent(int n)
+{
+    for (; n < RECENT_MAX - 1; n++) strcpy(g_recent[n], g_recent[n + 1]);
+    g_recent[RECENT_MAX - 1][0] = 0;
+    SaveRecent();
+}
+
+static void AddRecent(const char *path)
+{
+    char full[MAX_PATH], *name;
+    int i, n;
+    DWORD got = GetFullPathNameA(path, MAX_PATH, full, &name);
+    if (!got || got >= MAX_PATH) return;
+    for (n = 0; n < RECENT_MAX - 1 && lstrcmpiA(g_recent[n], full) != 0; n++) {}
+    for (i = n; i > 0; i--) strcpy(g_recent[i], g_recent[i - 1]);
+    strcpy(g_recent[0], full);
+    SaveRecent();
+}
+
+/* Перед раскрытием меню «Файл»: пункты «1 путь» ... перед «Выход». */
+static void UpdateRecentMenu(HMENU hm)
+{
+    int i;
+    for (i = 0; i < RECENT_MAX; i++) DeleteMenu(hm, IDM_FILE_RECENT + i, MF_BYCOMMAND);
+    DeleteMenu(hm, IDM_FILE_RECENTSEP, MF_BYCOMMAND);
+    if (!g_recent[0][0]) return;
+    for (i = 0; i < RECENT_MAX && g_recent[i][0]; i++) {
+        char item[MAX_PATH * 2 + 8], *o = item;
+        const char *p = g_recent[i];
+        if (strlen(p) > 48) { /* длинный путь — только имя файла */
+            const char *sl = strrchr(p, '\\');
+            if (sl) p = sl + 1;
+        }
+        *o++ = '&'; *o++ = (char)('1' + i); *o++ = ' ';
+        for (; *p; p++) { if (*p == '&') *o++ = '&'; *o++ = *p; }
+        *o = 0;
+        InsertMenuA(hm, IDM_FILE_EXIT, MF_BYCOMMAND | MF_STRING, IDM_FILE_RECENT + i, item);
+    }
+    InsertMenuA(hm, IDM_FILE_EXIT, MF_BYCOMMAND | MF_SEPARATOR, IDM_FILE_RECENTSEP, NULL);
+}
+
 static void LoadSettings(void)
 {
+    LoadRecent();
     g_codeTable = (int)GetPrivateProfileIntA("Settings", "CodeTable", 15, g_iniPath);
     if (g_codeTable != 14 && g_codeTable != 15) g_codeTable = 15;
     g_avoidFormFeed = GetPrivateProfileIntA("Settings", "AvoidFormFeed", 1, g_iniPath) ? TRUE : FALSE;
@@ -1720,6 +1780,7 @@ static BOOL OpenDocumentPath(HWND hWnd, const char *path)
         return FALSE;
     }
     strcpy(g_curFile, path);
+    AddRecent(path);
     ResetTyping();
     SetTabStops();
     SendMessageA(g_hEdit, EM_SETMODIFY, FALSE, 0);
@@ -1779,6 +1840,7 @@ static BOOL SaveDocument(HWND hWnd, BOOL saveAs)
         return FALSE;
     }
     strcpy(g_curFile, path);
+    AddRecent(path);
     SendMessageA(g_hEdit, EM_SETMODIFY, FALSE, 0);
     SetDocTitle(hWnd);
     return TRUE;
@@ -2160,6 +2222,7 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
         else ApplyTypingToInsertion();
         return 0;
     case WM_INITMENUPOPUP:
+        if (GetMenuState((HMENU)wParam, IDM_FILE_EXIT, MF_BYCOMMAND) != (UINT)-1) UpdateRecentMenu((HMENU)wParam);
         SyncMenuWithToolbar((HMENU)wParam);
         return 0;
     case WM_SIZE: {
@@ -2448,6 +2511,19 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
                 MessageBoxA(hWnd, "Весь текст уже набран шрифтами принтера.", "SM6337 Edit", MB_OK | MB_ICONINFORMATION);
             SetDocTitle(hWnd);
             return 0;
+        case IDM_FILE_RECENT: case IDM_FILE_RECENT + 1: case IDM_FILE_RECENT + 2: case IDM_FILE_RECENT + 3: {
+            int n = LOWORD(wParam) - IDM_FILE_RECENT;
+            char path[MAX_PATH];
+            strcpy(path, g_recent[n]); /* список переставится при открытии */
+            if (!path[0]) return 0;
+            if (GetFileAttributesA(path) == 0xFFFFFFFF) {
+                MessageBoxA(hWnd, "Файл не найден: его переместили или удалили. Убираю из списка.", "SM6337 Edit", MB_OK | MB_ICONINFORMATION);
+                ForgetRecent(n);
+                return 0;
+            }
+            if (AskSaveChanges(hWnd)) OpenDocumentPath(hWnd, path);
+            return 0;
+        }
         case IDM_FILE_PRINTSEL: {
             CHARRANGE sel;
             SendMessageA(g_hEdit, EM_EXGETSEL, 0, (LPARAM)&sel);

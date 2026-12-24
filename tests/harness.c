@@ -788,6 +788,34 @@ static void TestNewResetsTyping(HWND hWnd)
     SendMessageA(g_hEdit, EM_SETMODIFY, FALSE, 0);
 }
 
+/* Список последних файлов: порядок, меню, открытие и пропавший файл. */
+static void TestRecent(HWND hWnd)
+{
+    HMENU file = GetSubMenu(GetMenu(hWnd), 0);
+    char item[MAX_PATH + 8] = "", buf[32];
+    int i;
+    for (i = 0; i < RECENT_MAX; i++) g_recent[i][0] = 0;
+    SaveRecent();
+    WriteBytes("r1.txt", "one", 3); WriteBytes("r2.txt", "two", 3); WriteBytes("r&3.txt", "three", 5);
+    SendMessageA(g_hEdit, EM_SETMODIFY, FALSE, 0);
+    OpenDocumentPath(hWnd, "r1.txt"); OpenDocumentPath(hWnd, "r2.txt"); OpenDocumentPath(hWnd, "r&3.txt"); OpenDocumentPath(hWnd, "r1.txt");
+    Check(strstr(g_recent[0], "r1.txt") && strstr(g_recent[1], "r&3.txt") && strstr(g_recent[2], "r2.txt") && !g_recent[3][0],
+          "последние файлы: свежий первым, без повторов");
+    UpdateRecentMenu(file);
+    UpdateRecentMenu(file); /* повторно — пункты не должны удваиваться */
+    GetMenuStringA(file, IDM_FILE_RECENT + 1, item, sizeof(item), MF_BYCOMMAND);
+    printf("     пункт меню: %s\n", item);
+    Check(!strncmp(item, "&2 ", 3) && strstr(item, "r&&3.txt"), "пункт меню с номером, & в имени не теряется");
+    SendMessageA(hWnd, WM_COMMAND, IDM_FILE_RECENT + 2, 0); Pump();
+    GetWindowTextA(g_hEdit, buf, sizeof(buf));
+    Check(!strcmp(buf, "two"), "выбор пункта открывает файл");
+    DeleteFileA("r1.txt");
+    SendMessageA(hWnd, WM_COMMAND, IDM_FILE_RECENT + 1, 0); Pump();
+    for (i = 0; i < RECENT_MAX; i++) if (strstr(g_recent[i], "r1.txt")) break;
+    GetWindowTextA(g_hEdit, buf, sizeof(buf));
+    Check(i == RECENT_MAX && !strcmp(buf, "two"), "пропавший файл убирается из списка, открытый документ остаётся");
+}
+
 static void TestReplace(HWND hWnd)
 {
     char text[256]; CHARRANGE r; CHARFORMAT2A cf;
@@ -886,6 +914,7 @@ int main(void)
     TestWrapRandom(hWnd);
     TestCaretPos(hWnd);
     TestNewResetsTyping(hWnd);
+    TestRecent(hWnd);
 
     printf("провалов: %d из %d\n", g_failed, g_total);
     UnloadPitchFonts();
